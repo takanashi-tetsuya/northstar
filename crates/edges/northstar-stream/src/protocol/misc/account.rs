@@ -419,6 +419,12 @@ impl<H: SessionHost> ProtocolSession<H> {
             "/xmpp/password-change",
             powless_query.as_bytes(),
         );
+        let Some(stream_credential) = self.stream_credential().await? else {
+            return Ok(Action::Send(iq_registration_error(
+                id,
+                "resource-constraint",
+            )));
+        };
         let changed = self
             .host
             .account_service()
@@ -430,6 +436,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 user_id: user.id,
                 expected_auth_generation: user.auth_generation,
                 password: &password,
+                stream_credential: &stream_credential,
             })
             .await;
         let auth_generation_exclusive = match changed {
@@ -555,11 +562,14 @@ impl<H: SessionHost> ProtocolSession<H> {
             }
             Ok(_) => {}
         }
-        if let Some(condition) = unfinished_deletion_condition(&outcome) {
-            return Ok(Action::Send(iq_registration_error(id, condition)));
-        }
+        // The account is disabled and its sessions are revoked in every case:
+        // the recovery worker completes a deletion that did not finish here.
+        let reply = match unfinished_deletion_condition(&outcome) {
+            Some(condition) => iq_registration_error(id, condition),
+            None => iq_result(id, ""),
+        };
         Ok(Action::SendManyAndClose(vec![
-            iq_result(id, ""),
+            reply,
             stream_error(StreamErrorCondition::NotAuthorized),
         ]))
     }

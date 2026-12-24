@@ -18,6 +18,7 @@ pub use northstar_upload_application::service::{
 pub use northstar_upload_application::UploadReservationOutcome;
 
 mod capacity_audit;
+mod contention;
 mod deletion;
 mod lifecycle;
 mod slots;
@@ -27,6 +28,8 @@ mod storage_jobs;
 pub mod admin;
 pub mod maintenance;
 pub mod migration;
+
+use self::contention::{retry_contention, ContentionBackoff};
 
 pub use self::capacity_audit::*;
 pub use self::deletion::*;
@@ -233,6 +236,7 @@ const MODULE_SOURCE: &[(&str, &str)] = &[
     ("slots", include_str!("slots.rs")),
     ("lifecycle", include_str!("lifecycle.rs")),
     ("capacity_audit", include_str!("capacity_audit.rs")),
+    ("contention", include_str!("contention.rs")),
     ("storage_jobs", include_str!("storage_jobs.rs")),
     ("deletion", include_str!("deletion.rs")),
     ("startup_repository", include_str!("startup_repository.rs")),

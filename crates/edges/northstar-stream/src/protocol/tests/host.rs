@@ -148,16 +148,18 @@ mod host_ports {
             &self,
             _user_id: uuid::Uuid,
         ) -> Result<FinalizeAccountDeletion> {
-            panic!("unexpected host call: finalize_account_deletion")
+            self.events.lock().unwrap().push("deletion finalized");
+            Ok(*self.deletion.lock().unwrap())
         }
         #[allow(clippy::too_many_arguments)]
         async fn teardown_account_before_generation(
             &self,
             _user_id: uuid::Uuid,
             _bare_account_jid: &str,
-            _auth_generation_exclusive: i64,
+            auth_generation_exclusive: i64,
         ) -> () {
-            panic!("unexpected host call: teardown_account_before_generation")
+            assert_eq!(auth_generation_exclusive, 3);
+            self.events.lock().unwrap().push("older sessions revoked");
         }
         async fn issue_stream_credential(
             &self,
@@ -528,6 +530,14 @@ mod host_ports {
             _cancel_live_route: bool,
         ) -> Option<tokio::sync::watch::Receiver<bool>> {
             panic!("unexpected host call: sm_pending_route_removal_signal")
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn replace_bound_route(
+            &self,
+            _key: &str,
+            _user_id: uuid::Uuid,
+        ) -> Option<tokio::sync::watch::Receiver<bool>> {
+            None
         }
         #[allow(clippy::too_many_arguments)]
         fn sm_presence_epoch(&self, _key: &str) -> Option<SmPresenceEpoch> {
@@ -1048,6 +1058,8 @@ pub(super) struct TestHost {
     pub(super) resume_contradiction: bool,
     pub(super) resume_error: bool,
     pub(super) registration_hint_closed: std::sync::atomic::AtomicBool,
+    pub(super) deletion:
+        Mutex<northstar_auth_application::account_teardown::FinalizeAccountDeletion>,
     pub(super) entropy: northstar_session_core::SessionEntropy,
 }
 
@@ -1112,6 +1124,9 @@ impl TestHost {
             resume_contradiction: false,
             resume_error: false,
             registration_hint_closed: std::sync::atomic::AtomicBool::new(false),
+            deletion: Mutex::new(
+                northstar_auth_application::account_teardown::FinalizeAccountDeletion::Deleted,
+            ),
             entropy: northstar_session_core::SessionEntropy::default(),
             timer: Arc::new(northstar_telemetry::metrics::DurationHistogram::default()),
             account: northstar_auth_application::account::AccountService::new(

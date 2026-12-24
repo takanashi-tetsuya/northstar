@@ -397,6 +397,18 @@ async fn remove_claimed_s2s_outbox(pool: &PgPool, id: Uuid, lock_token: Uuid) ->
         .ok_or_else(|| anyhow::anyhow!("S2S outbox completion capability rejected its input"))
 }
 
+/// Gives back the rows that a stopped process was sending. A row that the peer
+/// had already received is sent again, as after the end of its lease.
+///
+/// Only the single process that sends for this database may do this, before
+/// it starts its dispatcher.
+pub async fn end_abandoned_s2s_claims(pool: &PgPool) -> Result<i64> {
+    sqlx::query_scalar("SELECT northstar_s2s_outbox_end_abandoned_claims()")
+        .fetch_one(pool)
+        .await
+        .map_err(Into::into)
+}
+
 /// A terminal MIX-PAM response may remove its request before the peer's SM
 /// acknowledgement reaches us. That response is authoritative for this exact
 /// request, so its later transport acknowledgement can advance the stream.

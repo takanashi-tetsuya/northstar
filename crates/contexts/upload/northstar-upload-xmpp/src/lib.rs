@@ -124,7 +124,11 @@ pub async fn http_upload_slot<S: UploadSlotSession>(
         }
     };
     let put_url = format!("{}/api/v1/upload/{}", session.upload_public_url(), slot_id);
-    let get_url = format!("{}/uploads/{}", session.upload_public_url(), slot_id);
+    let mut get_url = format!("{}/uploads/{}", session.upload_public_url(), slot_id);
+    if let Some(name) = url_file_name(upload.filename) {
+        get_url.push('/');
+        get_url.push_str(&name);
+    }
     let slot = match northstar_xep_0363::build_slot(&put_url, &token, &get_url) {
         Ok(slot) => slot,
         Err(error) => {
@@ -135,10 +139,48 @@ pub async fn http_upload_slot<S: UploadSlotSession>(
     Ok(iq_result_from(id, &upload_domain, &slot))
 }
 
+/// The requested file name as the last segment of the download address, as
+/// other servers have it. Applications take the name and the kind of the file
+/// from there; for an encrypted file they have nothing else to go by. The
+/// server finds the file by its ID alone.
+fn url_file_name(filename: &str) -> Option<String> {
+    use std::fmt::Write;
+    let filename = filename.trim();
+    // Clients resolve these two as directions, not as names.
+    if matches!(filename, "" | "." | "..") {
+        return None;
+    }
+    let mut encoded = String::with_capacity(filename.len());
+    for byte in filename.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            write!(encoded, "%{byte:02X}").expect("writing to a string cannot fail");
+        }
+    }
+    Some(encoded)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use roxmltree::Document;
+
+    #[test]
+    fn download_address_ends_with_the_requested_file_name() {
+        for (filename, segment) in [
+            ("IMG_2026-12-24.jpg", Some("IMG_2026-12-24.jpg")),
+            (
+                "tr\u{e8}s cool?#&<'.png",
+                Some("tr%C3%A8s%20cool%3F%23%26%3C%27.png"),
+            ),
+            ("100%.txt", Some("100%25.txt")),
+            (".", None),
+            ("..", None),
+        ] {
+            assert_eq!(url_file_name(filename).as_deref(), segment, "{filename}");
+        }
+    }
 
     fn parse(xml: &str) -> std::result::Result<(String, String, u64), &'static str> {
         let document = Document::parse(xml).unwrap();

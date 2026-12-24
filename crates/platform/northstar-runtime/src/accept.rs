@@ -24,21 +24,13 @@ pub enum AcceptFailure {
 
 impl AcceptFailure {
     pub fn classify(error: &io::Error) -> Self {
-        match error.raw_os_error() {
-            Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM) => {
+        if let Some(code) = error.raw_os_error() {
+            if codes::RESOURCES.contains(&code) {
                 return Self::Resources;
             }
-            Some(
-                libc::ENETDOWN
-                | libc::EPROTO
-                | libc::ENOPROTOOPT
-                | libc::EHOSTDOWN
-                | libc::EHOSTUNREACH
-                | libc::EOPNOTSUPP
-                | libc::ENETUNREACH
-                | libc::EPERM,
-            ) => return Self::Connection,
-            _ => {}
+            if codes::CONNECTION.contains(&code) {
+                return Self::Connection;
+            }
         }
         match error.kind() {
             io::ErrorKind::ConnectionAborted
@@ -51,6 +43,41 @@ impl AcceptFailure {
             _ => Self::Listener,
         }
     }
+}
+
+#[cfg(not(windows))]
+mod codes {
+    pub const RESOURCES: &[i32] = &[libc::EMFILE, libc::ENFILE, libc::ENOBUFS, libc::ENOMEM];
+    pub const CONNECTION: &[i32] = &[
+        libc::ENETDOWN,
+        libc::EPROTO,
+        libc::ENOPROTOOPT,
+        libc::EHOSTDOWN,
+        libc::EHOSTUNREACH,
+        libc::EOPNOTSUPP,
+        libc::ENETUNREACH,
+        libc::EPERM,
+    ];
+}
+
+/// Windows reports Winsock numbers, which the C constants of the same names do not match.
+#[cfg(windows)]
+mod codes {
+    const ERROR_NOT_ENOUGH_MEMORY: i32 = 8;
+    const ERROR_NO_SYSTEM_RESOURCES: i32 = 1450;
+    const WSAEMFILE: i32 = 10024;
+    const WSAENOBUFS: i32 = 10055;
+    const WSAENETUNREACH: i32 = 10051;
+    const WSAENETRESET: i32 = 10052;
+    const WSAEHOSTDOWN: i32 = 10064;
+    const WSAEHOSTUNREACH: i32 = 10065;
+    pub const RESOURCES: &[i32] = &[
+        ERROR_NOT_ENOUGH_MEMORY,
+        ERROR_NO_SYSTEM_RESOURCES,
+        WSAEMFILE,
+        WSAENOBUFS,
+    ];
+    pub const CONNECTION: &[i32] = &[WSAENETUNREACH, WSAENETRESET, WSAEHOSTDOWN, WSAEHOSTUNREACH];
 }
 
 /// Accept the next connection, or `None` once `cancel` fires.

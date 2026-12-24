@@ -31,6 +31,6 @@ impl RoomDeliveryPolicyReader for Ports {
             )
             .await?
         );
-        Ok(vec![RoomDeliveryDecision::Allow])
+        Ok(vec![*self.0.decision.lock().unwrap()])
     }
 }

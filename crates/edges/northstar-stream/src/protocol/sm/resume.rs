@@ -103,7 +103,10 @@ impl<H: SessionHost> ProtocolSession<H> {
                     peer_ip: self.peer_ip,
                     user_agent_id: self.user_agent_id,
                     ip_policy: self.sm_runtime_policy.session.ip_policy,
-                    require_same_device: self.sm_runtime_policy.session.require_same_device,
+                    require_same_device: northstar_xep_0198::must_match_device(
+                        self.sm_runtime_policy.session.require_same_device,
+                        self.user_agent_id.is_some(),
+                    ),
                     claim_lease_seconds: self.sm_runtime_policy.session.claim_lease_seconds,
                 }))
                 .await?
@@ -802,6 +805,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         self.sm.outbound_h = activated.outbound_h;
         self.sm.acked_h = client_h;
         self.sm.unacked = remaining;
+        self.sm.ack_request = Default::default();
         // The committed claim moved the stable lease to this connection, so
         // the old connection's credential no longer matches it.
         self.issue_stream_credential_after_binding().await;

@@ -23,6 +23,7 @@ mod transition;
 use self::ordinary::dispatch_ordinary_presence;
 use self::probe::route_inbound_presence_probe;
 use self::render::canonical_subscription_stanza;
+pub use self::replay::send_presence_to_peer;
 use self::transition::transition_inbound_subscription;
 
 pub async fn route_inbound_presence<H: FederatedPresenceHost + FederatedPresenceOwnerHost>(
@@ -116,7 +117,7 @@ pub async fn route_inbound_presence<H: FederatedPresenceHost + FederatedPresence
     if let Some(resource_epoch) = federated_presence_epoch.as_ref() {
         match observe_federated_caps(state, root, from, connection_id, resource_epoch).await {
             FederatedCapsObservationResult::Accepted => {}
-            FederatedCapsObservationResult::StaleOwner => {
+            FederatedCapsObservationResult::InvalidResource => {
                 return Ok(None);
             }
             FederatedCapsObservationResult::Saturated => {

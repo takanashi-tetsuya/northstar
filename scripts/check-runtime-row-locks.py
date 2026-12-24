@@ -39,6 +39,11 @@ every stronger mode only with UPDATE or DELETE (TRUNCATE is never granted to
 runtime), so a table lock on a SELECT-only relation needs a reviewed
 SECURITY DEFINER capability as well.
 
+The same scan rejects every call of a capability that the manifest gives to
+another login.  Integration fixtures run as the schema owner, so such a call
+passes them and fails with SQLSTATE 42501 only in a deployment with separated
+roles, as the XEP-0077 password change did after migration 0239.
+
 With --emit-runtime-capability-replay the script instead prints a psql script
 that PREPAREs and EXECUTEs (with NULL arguments, inside a rolled-back
 transaction) every production statement that calls a runtime account lock
@@ -78,6 +83,56 @@ NON_RUNTIME_LOCKS: dict[str, tuple[str, dict[str, int]]] = {
     "crates/contexts/workflows/northstar-workflows/src/account_lifecycle/break_glass.rs": (
         "the `admin` break-glass commands connect with the migrator role",
         {"users": 1},
+    ),
+}
+
+# Modules whose statements run on the pool of another login, and the manifest
+# workload of that login.  Each must still call a capability of that workload,
+# so a stale exemption is caught.
+NON_RUNTIME_CALLS: dict[str, tuple[str, str]] = {
+    "crates/contexts/auth/northstar-auth-postgres/src/issuance.rs": (
+        "auth",
+        "the authentication pool issues grants and credentials",
+    ),
+    "crates/contexts/operations/northstar-operations-postgres/src/admin_commands/command_sessions.rs": (
+        "command",
+        "XEP-0133 command sessions use the command pool",
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/admin_dispatch_repository.rs": (
+        "command",
+        "administrator operations are admitted on the command pool",
+    ),
+    "crates/contexts/upload/northstar-upload-postgres/src/capacity_audit.rs": (
+        "storage",
+        "upload metadata uses the storage pool",
+    ),
+    "crates/contexts/upload/northstar-upload-postgres/src/deletion.rs": (
+        "storage",
+        "upload metadata uses the storage pool",
+    ),
+    "crates/contexts/upload/northstar-upload-postgres/src/lifecycle.rs": (
+        "storage",
+        "upload metadata uses the storage pool",
+    ),
+    "crates/contexts/upload/northstar-upload-postgres/src/slots.rs": (
+        "storage",
+        "upload metadata uses the storage pool",
+    ),
+    "crates/contexts/upload/northstar-upload-postgres/src/storage_jobs.rs": (
+        "storage",
+        "upload metadata uses the storage pool",
+    ),
+    "crates/contexts/workflows/northstar-data-tools/src/pie_repository.rs": (
+        "private",
+        "PIE import connects with the migrator role",
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/authorization_identity.rs": (
+        "private",
+        "the RFC 7622 identity migration runs on the migrator pool",
+    ),
+    "crates/contexts/workflows/northstar-workflows/src/identity_migration/remaining_identity.rs": (
+        "private",
+        "the RFC 7622 identity migration runs on the migrator pool",
     ),
 }
 
@@ -999,6 +1054,47 @@ def production_literals(text: str) -> list[tuple[int, str]]:
     ]
 
 
+CAPABILITY_ROW = re.compile(r"\('(northstar_\w+)\([^)]*\)','(runtime|storage|command|auth|private)','")
+SQL_STRING = re.compile(r"'(?:[^']|'')*'")
+CAPABILITY_CALL = re.compile(r"\b(northstar_\w+)\s*\(")
+
+
+def capability_workloads(manifest_text: str) -> dict[str, set[str]]:
+    workloads: dict[str, set[str]] = {}
+    for name, workload in CAPABILITY_ROW.findall(manifest_text):
+        workloads.setdefault(name, set()).add(workload)
+    if not any("runtime" in granted for granted in workloads.values()):
+        fail("the capability manifest lists no runtime capability")
+    return workloads
+
+
+def foreign_calls(text: str, workloads: dict[str, set[str]]) -> list[tuple[int, str, set[str]]]:
+    """Calls of capabilities the runtime login cannot execute.
+
+    A signature inside a SQL string is a catalog check, not a call.
+    """
+    return [
+        (line, name, workloads[name])
+        for line, body in production_literals(text)
+        for name in CAPABILITY_CALL.findall(SQL_STRING.sub("''", body))
+        if name in workloads and "runtime" not in workloads[name]
+    ]
+
+
+def self_test_calls() -> None:
+    workloads = capability_workloads(
+        "('northstar_a(uuid)','runtime','0001'),('northstar_b(uuid,text)','auth','0001')"
+    )
+    source = (
+        'fn a() { q("SELECT northstar_a($1)"); q("SELECT x.northstar_b ($1,$2)"); '
+        'q("SELECT to_regprocedure(\'northstar_b(uuid,text)\')"); }\n'
+        '#[cfg(test)]\nmod tests { fn b() { q("SELECT northstar_b($1,$2)"); } }\n'
+    )
+    found = [(name, sorted(granted)) for _, name, granted in foreign_calls(source, workloads)]
+    if found != [("northstar_b", ["auth"])]:
+        fail(f"capability call self-test failed: {found}")
+
+
 def capability_replay_statements(files: list[Path]) -> list[tuple[str, str]]:
     statements: list[tuple[str, str]] = []
     for path in files:
@@ -1070,6 +1166,7 @@ def main() -> None:
     self_test()
     self_test_writes()
     self_test_table_locks()
+    self_test_calls()
     arguments = sys.argv[1:]
     if arguments == ["--emit-runtime-capability-replay"]:
         sys.stdout.write(emit_capability_replay(capability_replay_statements(production_files())))
@@ -1105,6 +1202,24 @@ def main() -> None:
                 write_exempted[relative][key] += 1
                 continue
             write_violations.append(f"{relative}:{line} {kind} {relation}")
+    workloads = capability_workloads(manifest_text)
+    call_violations: list[str] = []
+    calls_exempted: set[str] = set()
+    for path in files:
+        relative = path.relative_to(ROOT).as_posix()
+        for line, name, granted in foreign_calls(path.read_text(encoding="utf-8"), workloads):
+            if relative in NON_RUNTIME_CALLS and NON_RUNTIME_CALLS[relative][0] in granted:
+                calls_exempted.add(relative)
+                continue
+            call_violations.append(f"{relative}:{line} {name} ({', '.join(sorted(granted))})")
+    if call_violations:
+        fail(
+            "runtime SQL calls capabilities the manifest gives to another login:\n  "
+            + "\n  ".join(call_violations)
+        )
+    stale = sorted(set(NON_RUNTIME_CALLS) - calls_exempted)
+    if stale:
+        fail(f"non-runtime call exemptions are no longer needed: {', '.join(stale)}")
     table_lock_violations: list[str] = []
     table_lock_exempted: dict[str, Counter[str]] = {
         path: Counter() for path in NON_RUNTIME_TABLE_LOCKS
@@ -1171,7 +1286,8 @@ def main() -> None:
         f"{unwritable} withheld runtime write privileges, "
         f"{len(NON_RUNTIME_LOCKS)} non-runtime lock modules, "
         f"{len(NON_RUNTIME_WRITES)} non-runtime write modules, "
-        f"{len(NON_RUNTIME_TABLE_LOCKS)} non-runtime table-lock modules"
+        f"{len(NON_RUNTIME_TABLE_LOCKS)} non-runtime table-lock modules, "
+        f"{len(NON_RUNTIME_CALLS)} modules of another login's pool"
     )
 
 

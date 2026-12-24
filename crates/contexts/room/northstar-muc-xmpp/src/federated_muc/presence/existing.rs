@@ -1,5 +1,6 @@
 //! Presence from a remote actor that already occupies the room: a nickname
-//! change, a presence update or a rejoin over the same S2S connection.
+//! change, a presence update or a rejoin. It may arrive over another S2S
+//! connection of the same server, which then owns the occupancy.
 
 use super::*;
 
@@ -39,9 +40,6 @@ pub(super) async fn update<H: MucHost>(
         ));
     }
     if !exact_connection {
-        if !is_idempotent_remote_join(&occupant, authenticated_domain, &actor_full_jid, nick) {
-            return Ok(federated_error(&request.stanza, from, "cancel", "conflict"));
-        }
         state.federated_muc_admit_mutation()?;
         let Some(room) = state
             .muc_service()

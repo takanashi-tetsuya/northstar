@@ -796,6 +796,16 @@ done
 # Migration 0255: the administrator password reset is runtime.
 require_manifest_workload northstar_user_reset_password_api runtime \
   "the administrator password reset must stay in the runtime allowlist"
+# Migration 0256: the password change of a live stream's own account is runtime.
+require_manifest_workload northstar_user_change_own_password runtime \
+  "the own password change must stay in the runtime allowlist"
+# Migration 0257: the end of abandoned leases and claims is runtime.
+for capability in northstar_session_end_abandoned_leases \
+  northstar_cluster_muc_occupancy_end_abandoned \
+  northstar_s2s_outbox_end_abandoned_claims; do
+  require_manifest_workload "$capability" runtime \
+    "the end of abandoned leases must stay in the runtime allowlist: $capability"
+done
 # Migration 0246: the report row barriers only the legal hold capabilities
 # call are private; report and appeal filing stays runtime but bearer-bound.
 for capability in northstar_abuse_report_evidence_lock_record northstar_abuse_report_key_share; do
@@ -856,7 +866,7 @@ require_module_literal crates/contexts/auth/northstar-auth-postgres/src/users.rs
   'login publication does not use the typed database capability'
 require_module_literal crates/contexts/auth/northstar-auth-postgres/src/users.rs 'SELECT northstar_user_change_password_api(' \
   'REST password rotation does not use the bearer-fenced database capability'
-require_module_literal crates/contexts/auth/northstar-auth-postgres/src/users.rs 'SELECT northstar_user_change_password_stream(' \
+require_module_literal crates/contexts/auth/northstar-auth-postgres/src/users.rs 'SELECT northstar_user_change_own_password(' \
   'XMPP password rotation does not use the generation-fenced database capability'
 require_module_literal crates/contexts/workflows/northstar-workflows/src/admin_accounts.rs 'SELECT northstar_admin_command_user_lifecycle(' \
   'XEP-0133 lifecycle mutation does not consume an execution claim'

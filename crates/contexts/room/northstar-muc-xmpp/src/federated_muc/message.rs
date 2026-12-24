@@ -7,6 +7,7 @@ use northstar_xmpp_types::jid::CanonicalJid;
 
 pub(crate) mod archive_eligibility;
 mod decline;
+mod delivery_error;
 mod groupchat;
 mod invitation;
 mod private;
@@ -63,6 +64,15 @@ async fn federated_muc_message_owned(
         MessageStep::Next(address) => address,
         MessageStep::Done(value) => return Ok(value),
     };
+    if request.stanza.kind.as_deref() == Some("error") {
+        return delivery_error::handle_delivery_error(
+            state,
+            authenticated_domain,
+            &request,
+            &address,
+        )
+        .await;
+    }
     if let MessageStep::Done(value) =
         decline::handle_invitation_decline(state, &request, &address).await?
     {

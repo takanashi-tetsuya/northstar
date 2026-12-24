@@ -8,11 +8,15 @@ use northstar_roster_application::{
 };
 use northstar_roster_core::{
     LocalRosterContact, PresenceAccount, RosterAuthorization, RosterChange, RosterReadSnapshot,
+    RosterRemovalTransition,
 };
 use northstar_xml_builder::stanza::{iq_error, iq_result_from};
 use northstar_xml_builder::XmlElement;
 use roxmltree::Node;
 use std::collections::HashSet;
+
+use crate::exact_presence::{ExactPresenceHost, PeerPresence};
+use crate::presence::withdraw_local_presence;
 
 mod render;
 
@@ -22,7 +26,9 @@ pub use self::render::{roster_change_item_element, roster_push_xml};
 use self::render::{roster_item_element, roster_removal_presence};
 
 /// What a client session provides to the roster handlers.
-pub trait RosterSession: crate::SessionIdentity {
+pub trait RosterSession:
+    crate::SessionIdentity + crate::exact_presence::ExactPresenceSession
+{
     /// The roster service, over the repository the composition root binds.
     fn roster_service(&self) -> &RosterService<impl RosterRepository<Error = anyhow::Error>>;
     /// The session's bound full JID, or `None` before resource binding.
@@ -317,6 +323,7 @@ pub async fn roster_set<S: RosterSession>(
         session
             .roster_push_change(user.id, &user.username, &removal.owner_change)
             .await?;
+        withdraw_removed_contact(session, &user, &owner_jid, &contact_jid, remote, &removal).await;
     } else {
         let change = match session
             .roster_service()
@@ -345,6 +352,41 @@ pub async fn roster_set<S: RosterSession>(
     }
     let owner_jid = format!("{}@{}", user.username, session.session_local_domain());
     Ok(iq_result_from(id, &owner_jid, ""))
+}
+
+/// A removed contact and the account stop seeing each other as online.
+async fn withdraw_removed_contact<S: RosterSession>(
+    session: &S,
+    user: &PresenceAccount,
+    owner_jid: &str,
+    contact_jid: &northstar_xmpp_types::jid::CanonicalJid,
+    remote: bool,
+    removal: &RosterRemovalTransition,
+) {
+    let host = session.exact_presence_host();
+    let contact_jid = contact_jid.bare();
+    if remote && removal.withdraw_owner {
+        if let Err(error) = host
+            .send_presence_to_peer(user, owner_jid, &contact_jid, PeerPresence::Unavailable)
+            .await
+        {
+            tracing::warn!(?error, owner = %owner_jid, contact = %contact_jid, "presence after a roster removal failed");
+        }
+    }
+    let Some(contact) = removal.local_contact.as_ref() else {
+        return;
+    };
+    let contact = PresenceAccount {
+        id: contact.id,
+        username: contact.username.clone(),
+        auth_generation: contact.auth_generation,
+    };
+    if removal.withdraw_owner {
+        withdraw_local_presence(host, (user, owner_jid), (&contact, &contact_jid)).await;
+    }
+    if removal.withdraw_contact {
+        withdraw_local_presence(host, (&contact, &contact_jid), (user, owner_jid)).await;
+    }
 }
 
 fn roster_target_allowed(target: Option<&str>, username: &str, domain: &str) -> bool {

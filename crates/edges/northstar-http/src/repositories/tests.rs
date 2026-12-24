@@ -1002,6 +1002,7 @@ async fn put_replay_reads_exact_object_version() {
             semaphore: Arc::new(tokio::sync::Semaphore::new(1)),
             by_ip: Arc::new(dashmap::DashMap::new()),
             max_per_ip: 1,
+            waiting: Arc::new(tokio::sync::Semaphore::new(1)),
         };
         let state = crate::contexts::upload_http_write::UploadHttpWriteContext::<Repositories> {
             service: Some(UploadService::new(repository, gate.clone(), 1024)),
@@ -1238,6 +1239,7 @@ async fn download_keeps_streaming_permits_until_the_stalled_reader_deadline() {
         semaphore: Arc::new(tokio::sync::Semaphore::new(1)),
         by_ip: Arc::new(dashmap::DashMap::new()),
         max_per_ip: 1,
+        waiting: Arc::new(tokio::sync::Semaphore::new(1)),
     };
     let state = crate::contexts::UploadHttpReadContext::<Repositories> {
         service: Some(UploadService::new(repository, gate, 1024)),
@@ -1321,6 +1323,7 @@ fn upload_request_admission_counts_one_client_per_ipv6_prefix_and_mapped_ipv4() 
         semaphore: Arc::new(tokio::sync::Semaphore::new(8)),
         by_ip: Arc::new(dashmap::DashMap::new()),
         max_per_ip: 1,
+        waiting: Arc::new(tokio::sync::Semaphore::new(1)),
     };
     let state = crate::contexts::upload_http_write::UploadHttpWriteContext::<Repositories> {
         service: None,

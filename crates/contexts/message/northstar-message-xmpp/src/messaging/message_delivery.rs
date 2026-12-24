@@ -236,7 +236,10 @@ pub async fn message<S: MessageSession>(
     let sender_archive = local_projection.sender_archive.as_str();
     let recipient_delivery = local_projection.recipient_delivery.as_str();
     let recipient_archive_stanza = local_projection.recipient_archive_stanza.as_str();
-    let durable_content_allowed = encrypted || !state.archive_requires_encryption();
+    // A receipt or a read marker holds no content, so with a `store` hint it may wait for a recipient who is offline.
+    let durable_content_allowed = encrypted
+        || !state.archive_requires_encryption()
+        || northstar_xml_builder::message_policy::is_signal_only_message(root);
     let persistence_allowed = personal_retraction || offline_storage_permitted(root);
     let archive_eligible = !personal_retraction
         && state

@@ -11,6 +11,15 @@ pub enum PresenceEffect {
     },
     CurrentReplay,
     ProbeResponse,
+    /// The recipient lost its subscription. The resource may be on another node.
+    Withdrawal,
+}
+
+/// What a contact on another server sees after a committed subscription change.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerPresence {
+    Current,
+    Unavailable,
 }
 
 /// Exact-route operations supplied by the composition root.
@@ -46,6 +55,24 @@ pub trait ExactPresenceHost: Send + Sync {
         target: &str,
         recipient: &str,
         routes: &[PresenceRoute],
+    ) -> impl Future<Output = Result<()>> + Send;
+
+    /// Show a local contact that lost its subscription that `owner` went offline.
+    fn withdraw_presence(
+        &self,
+        owner: &PresenceAccount,
+        owner_bare: &str,
+        recipient: &PresenceAccount,
+        recipient_bare: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+
+    /// Show the available resources of `owner` to a bare JID on another server or component.
+    fn send_presence_to_peer(
+        &self,
+        owner: &PresenceAccount,
+        owner_bare: &str,
+        contact: &str,
+        presence: PeerPresence,
     ) -> impl Future<Output = Result<()>> + Send;
 
     fn request_captured_presence(

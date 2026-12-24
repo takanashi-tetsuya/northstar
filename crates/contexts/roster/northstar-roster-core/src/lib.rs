@@ -69,6 +69,10 @@ pub struct RosterRemovalTransition {
     pub local_contact: Option<LocalRosterContact>,
     pub send_unsubscribe: bool,
     pub send_unsubscribed: bool,
+    /// The contact lost its view of the owner's presence.
+    pub withdraw_owner: bool,
+    /// The owner lost its view of a local contact's presence.
+    pub withdraw_contact: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -156,6 +160,10 @@ pub struct LocalPresenceTransition {
     pub actor_change: Option<RosterChange>,
     pub target_change: Option<RosterChange>,
     pub pending_created_at_micros: Option<i64>,
+    /// The target lost its view of the actor's presence.
+    pub withdraw_actor: bool,
+    /// The actor lost its view of the target's presence.
+    pub withdraw_target: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

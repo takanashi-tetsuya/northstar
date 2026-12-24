@@ -383,11 +383,11 @@ async fn account_delete_and_upload_mutations_share_retryable_ledger_first_order(
         "implicit upload cleanup accounting must expose SQLSTATE 55P03: {trigger_error}"
     );
     let completion_error = tokio::time::timeout(
-        Duration::from_secs(1),
+        Duration::from_secs(10),
         complete_queued_upload_cleanup(&pool, Uuid::new_v4(), Uuid::new_v4()),
     )
     .await
-    .expect("cleanup completion must reject ledger contention without waiting for the outer test")
+    .expect("cleanup completion must give up on a ledger that stays held")
     .unwrap_err();
     assert!(
             completion_error
@@ -438,7 +438,7 @@ async fn account_delete_and_upload_mutations_share_retryable_ledger_first_order(
         .await
         .unwrap();
     let reservation = tokio::time::timeout(
-        Duration::from_secs(1),
+        Duration::from_secs(10),
         create_upload_slot(
             &pool,
             UploadReservation {
@@ -492,7 +492,7 @@ async fn account_delete_and_upload_mutations_share_retryable_ledger_first_order(
         .await
         .unwrap();
     let claim = tokio::time::timeout(
-        Duration::from_secs(1),
+        Duration::from_secs(10),
         claim_upload_slot(&pool, contention_slot, b"slot-row-contention", 90),
     )
     .await
@@ -1330,4 +1330,67 @@ async fn upload_claim_is_atomic_and_cleanup_is_retryable() {
     assert_eq!(cascade_projection.2, cascade_projection.4);
     assert_eq!(cascade_projection.3, cascade_projection.5);
     assert_eq!(cascade_projection.6, 0);
+}
+
+/// The capacity ledger is one row, and its lock is refused at once when it is
+/// held. Applications send several files together and do not repeat a refusal.
+#[tokio::test]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn uploads_of_different_files_do_not_refuse_each_other() {
+    const FILES: usize = 12;
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("set TEST_DATABASE_URL to an isolated PostgreSQL database");
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .unwrap();
+    crate::support::migrate(&pool).await.unwrap();
+    validate_upload_capacity_policy(
+        &pool,
+        TEST_UPLOAD_PENDING_LIMIT,
+        TEST_UPLOAD_RETAINED_FILES_LIMIT,
+        TEST_UPLOAD_RETAINED_BYTES_LIMIT,
+    )
+    .await
+    .unwrap();
+    let user_id = insert_user(&pool).await;
+    let start = Arc::new(Barrier::new(FILES));
+    let mut uploads = tokio::task::JoinSet::new();
+    for file in 0..FILES {
+        let (pool, start) = (pool.clone(), Arc::clone(&start));
+        uploads.spawn(async move {
+            let token = format!("parallel-{file}-{user_id}");
+            start.wait().await;
+            let slot = create_upload_slot(
+                &pool,
+                UploadReservation {
+                    user_id,
+                    filename: "parallel.bin",
+                    content_type: "application/octet-stream",
+                    size: 4,
+                    token_hash: token.as_bytes(),
+                    max_files_per_user: 100,
+                    max_bytes_per_user: 1_000,
+                    storage_backend: "local",
+                },
+            )
+            .await
+            .unwrap()
+            .expect("a slot request was refused because of another file");
+            let UploadClaimOutcome::Acquired(lease) =
+                claim_upload_slot(&pool, slot, token.as_bytes(), 90)
+                    .await
+                    .unwrap()
+            else {
+                panic!("an upload was refused because of another file");
+            };
+            assert!(release_upload_claim(&pool, slot, lease.claim_token)
+                .await
+                .unwrap());
+        });
+    }
+    while let Some(upload) = uploads.join_next().await {
+        upload.unwrap();
+    }
 }

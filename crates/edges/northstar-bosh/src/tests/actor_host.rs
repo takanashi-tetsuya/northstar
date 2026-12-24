@@ -537,6 +537,18 @@ impl StreamSession for RecordingSession {
         self.trace.push(Event::Read("has SM session"));
         false
     }
+    fn take_sm_ack_request(&mut self, _now: Instant) -> Option<&'static str> {
+        None
+    }
+    fn sm_ack_requested_at(&self) -> Option<Instant> {
+        None
+    }
+    fn sm_window_open(&self) -> bool {
+        true
+    }
+    fn liveness_probe(&mut self, _now: Instant) -> Option<String> {
+        None
+    }
     async fn checkpoint_sm(&mut self) -> Result<()> {
         panic!("no SM session was installed");
     }

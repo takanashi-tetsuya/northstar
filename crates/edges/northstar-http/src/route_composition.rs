@@ -599,6 +599,10 @@ pub(super) fn omemo_recovery_routes<H: HttpHost>(state: &Arc<H>) -> Router {
 pub(super) fn public_upload_read_routes<H: HttpHost>(state: &Arc<H>) -> Router {
     Router::new()
         .route("/uploads/{id}", get(upload_get::<H::Repositories>))
+        .route(
+            "/uploads/{id}/{name}",
+            get(upload_get_named::<H::Repositories>),
+        )
         .with_state(state.upload_http_read_context())
 }
 

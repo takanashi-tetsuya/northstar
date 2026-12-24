@@ -148,17 +148,31 @@ pub trait S2sHost: Send + Sync + 'static {
         raw: String,
     ) -> impl Future<Output = anyhow::Result<InboundFederationRoute>> + Send;
 
-    /// Forgets the entity capabilities learned over a connection that closed.
+    /// An ordinary S2S stream ended. The entity capabilities learned over it stay known: without
+    /// them the contacts of that server would miss new devices and avatars from then on.
+    fn federated_caps_stream_ended(&self, connection_id: Uuid);
+
+    /// Forgets the entity capabilities learned over a connection that was revoked, or over a
+    /// component's connection.
     fn federated_caps_connection_closed(
         &self,
         connection_id: Uuid,
     ) -> impl Future<Output = ()> + Send;
 
-    /// Removes the room occupants `peer_domain` joined over a connection that closed.
+    /// Removes the room occupants `peer_domain` joined over a connection that was revoked, or
+    /// over a component's connection. Occupants stay when an ordinary S2S stream ends: servers
+    /// open and close streams as they need them, and the next one reaches the same occupants.
     fn federated_muc_connection_closed(
         &self,
         peer_domain: &str,
         connection_id: Uuid,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send;
+
+    /// `peer_domain` could not be reached for a while: removes its room occupants and forgets
+    /// what its closed streams said about its resources.
+    fn federated_peer_unreachable(
+        &self,
+        peer_domain: &str,
     ) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// A peer connection authenticated `domain` (migration 0248): the node has the

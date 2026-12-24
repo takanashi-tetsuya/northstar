@@ -20,6 +20,9 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
+
+import xmpp_probe
 
 ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = "chat.localhost"
@@ -208,10 +211,57 @@ def use(directory):
     temporary = re.search(r"^new password of first-user: (\S+)$", printed, re.MULTILINE).group(1)
     login(PUBLIC, "first-user", temporary)
 
+    invitation = expect(201, request("POST", invitations, {"label": "second"}, administrator))
+    status, answer = register("second-user", "a long enough password", invitation["token"])
+    assert status == 201, (status, answer)
+    chat(directory, temporary, "a long enough password")
+
     assert served_certificate(directory) in (directory / "first.crt").read_text()
     install_certificate(directory, "renewed")
     renewed = (directory / "renewed.crt").read_text()
     eventually("renewed certificate", lambda: served_certificate(directory) in renewed)
+
+
+def chat(directory, first_password, second_password):
+    """Applications sign in and exchange messages; each message arrives once."""
+    context = ssl.create_default_context(cafile=directory / "ca.crt")
+
+    def sign_in(username, password):
+        return xmpp_probe.Client(username, password, DOMAIN, context=context)
+
+    first = sign_in("first-user", first_password)
+    second = sign_in("second-user", second_password)
+    first.send(second.address, "while-online")
+    assert second.receive() == "while-online"
+    second.settle()
+    assert second.requests, "the server never asked for an acknowledgement"
+    second.close()
+    first.send(second.address, "while-offline")
+    first.mark_displayed(second.address, "earlier")
+    first.settle()
+    second = sign_in("second-user", second_password)
+    assert second.receive() == "while-offline"
+    assert second.displayed() == "earlier"
+    second.settle()
+    second.close()
+    second = sign_in("second-user", second_password)
+    assert second.receive(seconds=5) is None, "an acknowledged message came again"
+
+    # A contact is visible from the approval until its removal.
+    first.subscription(second.address, "subscribe")
+    assert second.presence(first.address, "subscribe") is not None
+    second.subscription(first.address, "subscribed")
+    assert first.presence(second.address, None) is not None, "an accepted contact stays offline"
+    assert second.remove_contact(first.address).get("type") == "result"
+    assert first.presence(second.address, "unavailable") is not None, "a removed contact stays"
+    first.close()
+
+    # Both requests end their own stream, after the answer.
+    changed = second.change_password("another long password")
+    assert changed.get("type") == "result", ET.tostring(changed).decode()
+    second = sign_in("second-user", "another long password")
+    removed = second.remove_account()
+    assert removed.get("type") == "result", ET.tostring(removed).decode()
 
 
 def run_in_caddy(*command):

@@ -181,7 +181,7 @@ pub async fn queue_user_upload_delete_authorized(
     {
         return Ok(UserUploadDeleteOutcome::Unauthorized);
     }
-    let outcome =
+    let outcome = retry_contention(|| {
         sqlx::query_scalar::<_, String>("SELECT northstar_upload_delete_owned($1,$2,$3,$4,$5)")
             .bind(user_id)
             .bind(expected_auth_generation)
@@ -189,7 +189,8 @@ pub async fn queue_user_upload_delete_authorized(
             .bind(id)
             .bind(request_id)
             .fetch_one(pool)
-            .await?;
+    })
+    .await?;
     match outcome.as_str() {
         "accepted" => Ok(UserUploadDeleteOutcome::Accepted),
         "unauthorized" => Ok(UserUploadDeleteOutcome::Unauthorized),

@@ -183,7 +183,10 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
     );
     let annotated = add_stanza_id(&authoritative_raw, &recipient_by, stable_id);
     let encrypted = is_encrypted(root);
-    let durable_content_allowed = encrypted || !state.archive_requires_encryption();
+    // A receipt or a read marker holds no content, so with a `store` hint it may wait for a recipient who is offline.
+    let durable_content_allowed = encrypted
+        || !state.archive_requires_encryption()
+        || northstar_xml_builder::message_policy::is_signal_only_message(root);
     let persistence_allowed =
         personal_retraction || matches!(effects, MessageEffects::Persist { .. });
     let archive = if encrypted {

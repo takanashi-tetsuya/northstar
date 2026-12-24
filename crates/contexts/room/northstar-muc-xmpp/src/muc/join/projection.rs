@@ -1,6 +1,6 @@
 use anyhow::Result;
 use northstar_room_application::muc_service::{MucJoinProjection, MucRoom};
-use northstar_room_core::occupancy::{MucOccupant, MucOccupantRoute};
+use northstar_room_core::occupancy::{LocalMucOccupantIdentity, MucOccupant, MucOccupantRoute};
 
 pub(crate) fn apply_committed_join<L, S>(
     occupant: &mut MucOccupant<L, S>,
@@ -41,6 +41,24 @@ pub(crate) fn apply_committed_join<L, S>(
     room.occupant_id_secret
         .clone_from(&projection.occupant_id_secret);
     Ok(())
+}
+
+/// Takes the occupant that this join replaced out of the local routes, so
+/// that the new one can take its place.
+pub(crate) fn remove_replaced_occupant<H: crate::ports::MucHost>(
+    host: &H,
+    room_jid: &str,
+    projection: &MucJoinProjection,
+) {
+    if let Some(replaced) = &projection.replaced {
+        let _ = host.remove_local_muc_occupant_exact(LocalMucOccupantIdentity {
+            room_jid,
+            nick: &replaced.nick,
+            full_jid: &replaced.full_jid,
+            connection_id: replaced.connection_id,
+            cluster_epoch: replaced.cluster_epoch,
+        });
+    }
 }
 
 #[cfg(test)]

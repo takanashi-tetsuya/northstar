@@ -143,8 +143,8 @@ pub async fn remove_roster_item_in_transaction<E: RosterTransactionEffects>(
     let send_unsubscribe = matches!(owner_subscription.as_str(), "to" | "both")
         || owner_ask.as_deref() == Some("subscribe")
         || pending_outbound;
-    let send_unsubscribed =
-        matches!(owner_subscription.as_str(), "from" | "both") || pending_inbound;
+    let withdraw_owner = matches!(owner_subscription.as_str(), "from" | "both");
+    let send_unsubscribed = withdraw_owner || pending_inbound;
 
     let mut contact_change = None;
     if let (RosterRemovalRoute::Local { owner_jid, .. }, Some(contact)) = (route, durable_contact) {
@@ -272,6 +272,8 @@ pub async fn remove_roster_item_in_transaction<E: RosterTransactionEffects>(
                 .and_then(|(contact, disabled)| (!disabled).then_some(contact)),
             send_unsubscribe,
             send_unsubscribed,
+            withdraw_owner,
+            withdraw_contact: matches!(owner_subscription.as_str(), "to" | "both"),
         },
     )))
 }

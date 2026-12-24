@@ -171,6 +171,14 @@ pub(crate) async fn commit_cluster_muc_join(
         tx.rollback().await?;
         return Ok(ClusterMucJoinOutcome::ReservedNickname.into());
     }
+    let replaced = replace_earlier_occupancy(
+        &mut tx,
+        request.room_id,
+        (room.room_epoch, room.config_version),
+        request.full_jid,
+        &request.principal,
+    )
+    .await?;
     let nick_exists = crate::muc::live_nick_conflicts(
         &mut *tx,
         request.room_id,
@@ -258,7 +266,8 @@ pub(crate) async fn commit_cluster_muc_join(
     let audience = active_audience(&mut tx, request.room_id).await?;
     let outcome = if let Some(projection) = projection {
         ClusterJoinCommit::Committed(Box::new(
-            join_projection::read(&mut tx, projection, &room, occupancy, &audience).await?,
+            join_projection::read(&mut tx, projection, &room, occupancy, replaced, &audience)
+                .await?,
         ))
     } else {
         ClusterMucJoinOutcome::Joined(occupancy).into()

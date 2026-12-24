@@ -9,6 +9,9 @@ pub struct MucJoinProjectionRequest<'a> {
 
 pub struct MucJoinProjection {
     pub actor: ClusterMucOccupancy,
+    /// The occupant that an earlier connection of the same full JID had left
+    /// behind, and that this join ended.
+    pub replaced: Option<northstar_room_core::occupancy::MucOccupantRoute>,
     pub occupant_id: String,
     pub non_anonymous: bool,
     pub logging_enabled: bool,

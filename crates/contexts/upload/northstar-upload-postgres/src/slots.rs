@@ -102,24 +102,26 @@ pub async fn create_upload_slot_bounded(
     // Both the ledger and owner-row acquisitions are SQL-native NOWAIT. The
     // capability rolls its savepoint back before answering, so neither a
     // contention error (55P03) nor a typed denial holds a lock afterwards.
-    let admitted = sqlx::query_scalar::<_, bool>(
-        "SELECT northstar_upload_reserve_slot(
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12
-         )",
-    )
-    .bind(id)
-    .bind(user_id)
-    .bind(filename)
-    .bind(content_type)
-    .bind(size)
-    .bind(token_hash)
-    .bind(max_files_per_user)
-    .bind(max_bytes_per_user)
-    .bind(storage_backend)
-    .bind(max_retained_files)
-    .bind(max_retained_bytes)
-    .bind(max_pending_jobs)
-    .fetch_one(pool)
+    let admitted = retry_contention(|| {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT northstar_upload_reserve_slot(
+                 $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12
+             )",
+        )
+        .bind(id)
+        .bind(user_id)
+        .bind(filename)
+        .bind(content_type)
+        .bind(size)
+        .bind(token_hash)
+        .bind(max_files_per_user)
+        .bind(max_bytes_per_user)
+        .bind(storage_backend)
+        .bind(max_retained_files)
+        .bind(max_retained_bytes)
+        .bind(max_pending_jobs)
+        .fetch_one(pool)
+    })
     .await;
     Ok(match admitted {
         Ok(true) => UploadReservationOutcome::Reserved(id),

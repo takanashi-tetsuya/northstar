@@ -89,6 +89,11 @@ Open the TCP ports 80, 443, 5222, 5223, 5269 and 5270. Without contact to other
 servers, set `FEDERATION_ENABLED=false` and leave out the server records, the
 name `conference.chat.example.org` and the ports 5269 and 5270.
 
+Some systems, for example the Ubuntu images of Oracle Cloud, also have a
+firewall on the host. Docker opens it for its own ports, but not port 80 for
+the certificate in step 4, because certbot answers there itself. Allow port 80
+in that firewall as well.
+
 Publish an AAAA record only if Docker forwards IPv6 to the containers with the
 original address. By default Docker accepts IPv6 on the host and hands it on
 from one internal address. All IPv6 users would then share the limits for one
@@ -141,8 +146,8 @@ before it expires:
 ```sh
 sudo certbot certonly --standalone --key-type ecdsa \
   -d chat.example.org -d conference.chat.example.org \
-  --pre-hook 'cd /srv/northstar && docker compose ps -q caddy | xargs -r docker stop' \
-  --post-hook 'cd /srv/northstar && docker compose ps -aq caddy | xargs -r docker start' \
+  --pre-hook 'sh -c "cd /srv/northstar && docker compose ps -q caddy | xargs -r docker stop"' \
+  --post-hook 'sh -c "cd /srv/northstar && docker compose ps -aq caddy | xargs -r docker start"' \
   --deploy-hook 'sh /srv/northstar/scripts/install-certificate.sh'
 ```
 

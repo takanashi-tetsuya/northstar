@@ -635,19 +635,22 @@ fn standards_only_client_is_throttled_then_recovers_after_window() {
             .verify_memory(AbuseAction::Message, "user:standards-client", &actors, None,)
             .is_ok());
     }
-    let limited = guard
-        .verify_memory(AbuseAction::Message, "user:standards-client", &actors, None)
-        .unwrap_err();
-    assert_eq!(limited.requirement().step, 1);
-    assert_eq!(limited.requirement().work_factor, 100);
+    // Typing notifications and read markers go on while it is refused.
+    for _ in 0..20 {
+        let limited = guard
+            .verify_memory(AbuseAction::Message, "user:standards-client", &actors, None)
+            .unwrap_err();
+        assert_eq!(limited.requirement().step, 1);
+        assert_eq!(limited.requirement().work_factor, 100);
+        assert_eq!(limited.requirement().retry_after_seconds, 0);
+    }
 
     let old = Instant::now() - Duration::from_secs(61);
     let key = state_key(AbuseAction::Message, &actors[0]);
     let mut state = guard.states.get_mut(&key).unwrap();
-    state.events = VecDeque::from([old; 7]);
-    state.penalty_level = 0;
-    state.last_activity = old;
-    state.blocked_until = old;
+    assert_eq!(state.events.len(), 6);
+    assert_eq!(state.penalty_level, 0);
+    state.events = VecDeque::from([old; 6]);
     drop(state);
     let recovered = guard.requirement(AbuseAction::Message, &actors, Instant::now());
     assert_eq!(recovered.step, 0);

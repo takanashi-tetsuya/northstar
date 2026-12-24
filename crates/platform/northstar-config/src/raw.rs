@@ -189,7 +189,7 @@ pub struct RawConfig {
     pub sm_max_resumable_sessions: usize,
     #[serde(default = "default_sm_ip_binding")]
     pub sm_ip_binding: String,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub sm_require_same_device: bool,
 
     #[serde(default = "default_offline_message_ttl")]

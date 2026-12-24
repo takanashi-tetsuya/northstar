@@ -4,8 +4,11 @@ use northstar_cluster::{presence_routing::PresenceProbeTelemetry, ExactControlKi
 use northstar_message_application::messaging::ExactMessageRoute;
 use northstar_roster_application::probe_decision::{PresenceRoute, ProbeQuery, ProbeStatus};
 use northstar_roster_core::{ExactPresenceRoute, PresenceAccount, RosterActor};
-use northstar_roster_xmpp::exact_presence::{ExactPresenceHost, PresenceEffect};
-use northstar_roster_xmpp::presence_delivery::{answer_local_probe, replay_to_captured_routes};
+use northstar_roster_xmpp::exact_presence::{ExactPresenceHost, PeerPresence, PresenceEffect};
+use northstar_roster_xmpp::federated_presence::send_presence_to_peer;
+use northstar_roster_xmpp::presence_delivery::{
+    answer_local_probe, replay_to_captured_routes, withdraw_presence,
+};
 use northstar_stream::outbound::PresenceDelivery;
 use std::sync::atomic::Ordering;
 
@@ -80,9 +83,10 @@ impl ExactPresenceHost for ServerNode {
             priority: None,
             available: None,
         };
-        if table
-            .with_exact_message_route(&source_route, |_| ())
-            .is_none()
+        if !matches!(effect, PresenceEffect::Withdrawal)
+            && table
+                .with_exact_message_route(&source_route, |_| ())
+                .is_none()
         {
             return Ok(false);
         }
@@ -91,6 +95,7 @@ impl ExactPresenceHost for ServerNode {
             PresenceEffect::Broadcast { source_epoch } => {
                 (PresenceDelivery::Status { source_epoch }, source_epoch)
             }
+            PresenceEffect::Withdrawal => (PresenceDelivery::Status { source_epoch: None }, None),
             PresenceEffect::CurrentReplay | PresenceEffect::ProbeResponse => {
                 (PresenceDelivery::ProbeReply, None)
             }
@@ -108,6 +113,7 @@ impl ExactPresenceHost for ServerNode {
                         ExactControlKind::AvailablePresence
                     }
                 }
+                PresenceEffect::Withdrawal => ExactControlKind::UnavailablePresence,
                 PresenceEffect::CurrentReplay => ExactControlKind::CurrentPresenceReplay,
                 PresenceEffect::ProbeResponse => ExactControlKind::ProbeResponse,
             };
@@ -156,6 +162,26 @@ impl ExactPresenceHost for ServerNode {
         routes: &[PresenceRoute],
     ) -> Result<()> {
         replay_to_captured_routes(self, owner, target, recipient, routes).await
+    }
+
+    async fn withdraw_presence(
+        &self,
+        owner: &PresenceAccount,
+        owner_bare: &str,
+        recipient: &PresenceAccount,
+        recipient_bare: &str,
+    ) -> Result<()> {
+        withdraw_presence(self, owner, owner_bare, recipient, recipient_bare).await
+    }
+
+    async fn send_presence_to_peer(
+        &self,
+        owner: &PresenceAccount,
+        owner_bare: &str,
+        contact: &str,
+        presence: PeerPresence,
+    ) -> Result<()> {
+        send_presence_to_peer(self, owner, owner_bare, contact, presence).await
     }
 
     async fn request_captured_presence(

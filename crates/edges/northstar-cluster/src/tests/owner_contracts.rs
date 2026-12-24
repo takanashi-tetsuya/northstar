@@ -16,6 +16,7 @@ use northstar_telemetry::metrics::Metrics;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
+mod ended_recipients;
 mod room_policy;
 mod unused_ports;
 use authority::AuthorityPorts;
@@ -68,6 +69,7 @@ struct Recording {
     retry: Mutex<std::result::Result<bool, &'static str>>,
     complete: AtomicBool,
     stale_reservation: AtomicBool,
+    decision: Mutex<northstar_room_application::room_delivery_policy::RoomDeliveryDecision>,
     render_items: i32,
     metrics: Arc<Metrics>,
 }
@@ -408,6 +410,15 @@ impl Fixture {
     }
 
     fn for_render(render_items: i32, committed_role: &str, record_original: bool) -> Self {
+        Self::build(render_items, committed_role, record_original, 2)
+    }
+
+    fn build(
+        render_items: i32,
+        committed_role: &str,
+        record_original: bool,
+        attempt_count: i32,
+    ) -> Self {
         let (live, output) = northstar_stream::local_routes::session::test_online_session(
             Uuid::from_u128(10),
             7,
@@ -447,7 +458,7 @@ impl Fixture {
             recipient_connection_epoch: Some(29),
             payload_digest: sha2::Sha256::digest(payload.as_bytes()).to_vec(),
             payload,
-            attempt_count: 2,
+            attempt_count,
             claim_token: Uuid::from_u128(6),
             handoff_version: 31,
         };
@@ -499,6 +510,9 @@ impl Fixture {
             retry: Mutex::new(Ok(true)),
             complete: AtomicBool::new(true),
             stale_reservation: AtomicBool::new(false),
+            decision: Mutex::new(
+                northstar_room_application::room_delivery_policy::RoomDeliveryDecision::Allow,
+            ),
             render_items,
             metrics: Arc::default(),
         }));

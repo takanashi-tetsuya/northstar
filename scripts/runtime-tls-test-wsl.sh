@@ -127,6 +127,11 @@ run_crl_case valid-server.pem expired-crl.pem server false
 run_crl_case valid-server.pem unknown-issuer-crl.pem server false
 run_crl_case valid-server.pem crl.pem client false
 run_crl_case valid-client.pem crl.pem server false
+run_crl_case valid-server.pem crl.pem federation true
+run_crl_case valid-client.pem crl.pem federation true
+run_crl_case revoked-server.pem crl.pem federation false
+run_crl_case revoked-client.pem crl.pem federation false
+run_crl_case valid-server.pem expired-crl.pem federation false
 
 # Parse each RFC 6120 peer identity form from a real OpenSSL-issued certificate.
 run_xmpp_identity_case() {

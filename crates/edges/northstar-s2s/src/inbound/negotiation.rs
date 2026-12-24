@@ -51,29 +51,6 @@ pub fn sasl_failure_then_stream_close(condition: &'static str) -> String {
     )
 }
 
-pub fn is_certificate_downgrade(element_name: &str, certificate_requires_external: bool) -> bool {
-    certificate_requires_external && element_name == "result"
-}
-
-pub fn restore_inherited_dialback_namespace(raw: &str) -> Cow<'_, str> {
-    let trimmed = raw.trim_start();
-    let Some(name) = ["result", "verify"]
-        .into_iter()
-        .find(|name| trimmed.starts_with(&format!("<db:{name}")))
-    else {
-        return Cow::Borrowed(raw);
-    };
-    let opening_end = trimmed.find('>').unwrap_or(trimmed.len());
-    if trimmed[..opening_end].contains("xmlns:db=") {
-        return Cow::Borrowed(raw);
-    }
-    Cow::Owned(raw.replacen(
-        &format!("<db:{name}"),
-        &format!("<db:{name} xmlns:db='{DIALBACK_NS}'"),
-        1,
-    ))
-}
-
 pub fn pre_tls_features<H: S2sHost>(state: &H) -> String {
     let mut features = XmlElement::new("stream:features").child(
         XmlElement::new("starttls")
@@ -414,11 +391,8 @@ pub async fn authenticate_secure_inbound<H: S2sHost>(
     if bidi_request.is_some() {
         authentication = read_s2s_negotiation_frame(secure, input).await?;
     }
-    // The `db` prefix is normally declared once on `<stream:stream>`. Frames
-    // are parsed independently after incremental framing, so restore that
-    // inherited namespace only when the dialback root did not redeclare it.
     // Explicit conflicting bindings remain untouched and fail authorization.
-    let parseable_authentication = restore_inherited_dialback_namespace(&authentication);
+    let parseable_authentication = restore_inherited_namespace(&authentication);
     let document =
         Document::parse(&parseable_authentication).context("invalid S2S authentication stanza")?;
     let element = document.root_element();
@@ -533,7 +507,6 @@ pub async fn authenticate_secure_inbound<H: S2sHost>(
         send_stream_error(secure, "not-authorized").await?;
         anyhow::bail!("remote server did not select an offered S2S authentication mechanism");
     }
-    let certificate_requires_external = certificate_identity.is_some();
     if response_type.is_some() {
         // Verification/result responses are valid only on connections for
         // which this server has emitted the matching request. XEP-0220 warns
@@ -559,39 +532,16 @@ pub async fn authenticate_secure_inbound<H: S2sHost>(
     match element_name.as_str() {
         "verify" => {
             let id = request_id.as_deref().unwrap_or_default();
-            if id.is_empty() || id.len() > 1_024 {
-                write_xml(
-                    secure,
-                    &verify_error(&target, &asserted_domain, id, "bad-request"),
-                )
-                .await?;
-                return Ok(None);
-            }
-            let valid = northstar_federation_core::is_valid_dialback_key(&supplied_key)
-                && northstar_federation_core::matches_dialback_key(
-                    &state.derive_dialback_key(&asserted_domain, &target, id),
-                    &supplied_key,
-                );
-            write_xml(
-                secure,
-                &verify_response(&target, &asserted_domain, id, valid),
-            )
-            .await?;
+            let answer =
+                verification_answer(state.as_ref(), &target, &asserted_domain, id, &supplied_key);
+            write_xml(secure, &answer).await?;
             Ok(None)
         }
         "result" => {
-            // A db:result authenticates the initiating content stream, so a
-            // peer whose certificate already qualifies for our advertised
-            // SASL EXTERNAL mechanism must not downgrade. A db:verify below
-            // is different: it is the mandatory authoritative callback for a
-            // separate Dialback exchange and must remain usable even when the
-            // callback connection itself presents a valid certificate.
-            if is_certificate_downgrade("result", certificate_requires_external) {
-                send_stream_error(secure, "not-authorized").await?;
-                anyhow::bail!(
-                    "peer presented a valid XMPP certificate but attempted to downgrade to Dialback"
-                );
-            }
+            // A peer may choose Dialback although its certificate qualifies
+            // for EXTERNAL, for example because its software uses EXTERNAL
+            // only with a `clientAuth` certificate. The authoritative
+            // callback below is performed in full either way.
             if !northstar_federation_core::is_valid_dialback_key(&supplied_key) {
                 write_xml(secure, &result_response(&target, &asserted_domain, false)).await?;
                 return Ok(None);
@@ -655,6 +605,73 @@ pub async fn authenticate_secure_inbound<H: S2sHost>(
             anyhow::bail!("unsupported dialback element")
         }
     }
+}
+
+/// Whether `key` is the one this server sent to `remote` on the stream `id`.
+fn verification_answer<H: S2sHost>(
+    state: &H,
+    local: &str,
+    remote: &str,
+    id: &str,
+    key: &str,
+) -> String {
+    if id.is_empty() || id.len() > 1_024 {
+        return verify_error(local, remote, id, "bad-request");
+    }
+    let valid = northstar_federation_core::is_valid_dialback_key(key)
+        && northstar_federation_core::matches_dialback_key(
+            &state.derive_dialback_key(remote, local, id),
+            key,
+        );
+    verify_response(local, remote, id, valid)
+}
+
+/// The stream id and key of a `<db:verify/>` request that a peer sends on a
+/// stream it has already authenticated.
+pub fn authenticated_verify_request(
+    raw: &str,
+    remote: &str,
+    local: &str,
+) -> Option<(String, String)> {
+    let raw = restore_inherited_namespace(raw);
+    let document = Document::parse(&raw).ok()?;
+    let root = document.root_element();
+    let names = |attribute, domain| {
+        root.attribute(attribute)
+            .is_some_and(|value| same_s2s_domain(value, domain))
+    };
+    if root.tag_name().name() != "verify"
+        || root.tag_name().namespace() != Some(DIALBACK_NS)
+        || root.attribute("type").is_some()
+        || !names("from", remote)
+        || !names("to", local)
+    {
+        return None;
+    }
+    Some((
+        root.attribute("id").unwrap_or_default().to_owned(),
+        root.text().unwrap_or_default().trim().to_owned(),
+    ))
+}
+
+/// Answers a verification request on an authenticated stream. A server that
+/// prefers EXTERNAL, such as ejabberd, authenticates before it asks.
+pub fn answer_authenticated_verify<H: S2sHost>(
+    state: &H,
+    scope: &crate::resume::Scope,
+    raw: &str,
+) -> Option<String> {
+    if !state.s2s_dialback_enabled() {
+        return None;
+    }
+    let (id, key) = authenticated_verify_request(raw, &scope.remote, &scope.local)?;
+    Some(verification_answer(
+        state,
+        &scope.local,
+        &scope.remote,
+        &id,
+        &key,
+    ))
 }
 
 pub async fn verify_remote_owned<H: S2sHost>(

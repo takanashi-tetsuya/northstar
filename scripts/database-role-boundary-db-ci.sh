@@ -10781,6 +10781,108 @@ PSQL
 [[ -z "$admin_password_reset_acl_failures" ]] \
   || fail "0255 administrator password reset is not exactly partitioned: $admin_password_reset_acl_failures"
 
+# Migration 0256 (own password change): one pinned runtime definer that acts
+# only with the credential of a live stream of the account. The 0108 routine
+# it calls stays with the authentication login (checked with 0239 above).
+own_password_change_acl_failures=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+WITH expected(signature) AS (VALUES
+  ('public.northstar_user_change_own_password(uuid,bigint,text,bytea,integer,bytea,bytea,bytea,integer,bytea,bytea,text)')),
+failures(failure) AS (
+  SELECT expected.signature || ' is missing'
+    FROM expected
+   WHERE pg_catalog.to_regprocedure(expected.signature) IS NULL
+  UNION ALL
+  SELECT expected.signature || ' is not a pinned migrator definer'
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   WHERE NOT routine.prosecdef
+      OR pg_catalog.pg_get_userbyid(routine.proowner)<>'northstar_migrator'
+      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+  UNION ALL
+  SELECT expected.signature || ' EXECUTE for ' || other.name
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   CROSS JOIN pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS other(name)
+   WHERE pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+         IS DISTINCT FROM (other.name='northstar_runtime'))
+SELECT COALESCE(pg_catalog.string_agg(failure, '; ' ORDER BY failure), '')
+  FROM failures;
+PSQL
+)
+[[ -z "$own_password_change_acl_failures" ]] \
+  || fail "0256 own password change is not exactly partitioned: $own_password_change_acl_failures"
+control_psql --dbname="$database_name" --quiet <<'PSQL' >/dev/null
+INSERT INTO public.users(id,username,password_hash) VALUES
+  ('00000000-0000-0000-0000-000000000256','role-ci-own-password','$argon2id$northstar-ci-own-password-before');
+PSQL
+issue_ci_muc_credential '00000000-0000-0000-0000-000000000256' \
+  'role-ci-own-password@ci.northstar.invalid/r' '00000000-0000-4000-8000-0000000256cc' 'Own0256ActorOwn0256ActorOwn0256ActorOwn0256ActorOwn0256ActorOwn0'
+own_password_change() {
+  printf "SELECT public.northstar_user_change_own_password('%s',0,'\$argon2id\$northstar-ci-own-password-after',decode(repeat('31',16),'hex'),4096,decode(repeat('32',32),'hex'),decode(repeat('33',32),'hex'),NULL,NULL,NULL,NULL,%s)" "$1" "$2"
+}
+for refused in "00000000-0000-0000-0000-000000000256|NULL" \
+  "00000000-0000-0000-0000-000000000256|repeat('X',64)" \
+  "00000000-0000-0000-0000-000000000013|'Own0256ActorOwn0256ActorOwn0256ActorOwn0256ActorOwn0256ActorOwn0'"; do
+  expect_insufficient_privilege "$runtime_role" "$runtime_password" \
+    "0256 password change without a stream of the account (${refused%%|*})" \
+    "$(own_password_change "${refused%%|*}" "${refused#*|}")"
+done
+[[ "$(psql_as "$runtime_role" "$runtime_password" --tuples-only --no-align \
+  --command="$(own_password_change '00000000-0000-0000-0000-000000000256' "'Own0256ActorOwn0256ActorOwn0256ActorOwn0256ActorOwn0256ActorOwn0'")")" == 't' ]] \
+  || fail '0256 the runtime could not change the password for a live stream of the account'
+[[ "$(control_psql --dbname="$database_name" --tuples-only --no-align \
+  --command="SELECT auth_generation=1 AND password_hash LIKE '%own-password-after' FROM public.users WHERE id='00000000-0000-0000-0000-000000000256'")" == 't' ]] \
+  || fail '0256 the password change of a live stream was not written once'
+
+# Migration 0257 (abandoned session leases): three pinned runtime definers that
+# end live leases and keep their rows.
+abandoned_leases_acl_failures=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+WITH expected(signature) AS (VALUES
+  ('public.northstar_session_end_abandoned_leases()'),
+  ('public.northstar_cluster_muc_occupancy_end_abandoned()'),
+  ('public.northstar_s2s_outbox_end_abandoned_claims()')),
+failures(failure) AS (
+  SELECT expected.signature || ' is missing'
+    FROM expected
+   WHERE pg_catalog.to_regprocedure(expected.signature) IS NULL
+  UNION ALL
+  SELECT expected.signature || ' is not a pinned migrator definer'
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   WHERE NOT routine.prosecdef
+      OR pg_catalog.pg_get_userbyid(routine.proowner)<>'northstar_migrator'
+      OR routine.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+  UNION ALL
+  SELECT expected.signature || ' EXECUTE for ' || other.name
+    FROM expected
+    JOIN pg_catalog.pg_proc routine ON routine.oid=pg_catalog.to_regprocedure(expected.signature)
+   CROSS JOIN pg_catalog.unnest(ARRAY[
+       'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+     ]::pg_catalog.text[]) AS other(name)
+   WHERE pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+         IS DISTINCT FROM (other.name='northstar_runtime'))
+SELECT COALESCE(pg_catalog.string_agg(failure, '; ' ORDER BY failure), '')
+  FROM failures;
+PSQL
+)
+[[ -z "$abandoned_leases_acl_failures" ]] \
+  || fail "0257 end of abandoned session leases is not exactly partitioned: $abandoned_leases_acl_failures"
+abandoned_leases_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_session_end_abandoned_leases()>=0
+   AND public.northstar_cluster_muc_occupancy_end_abandoned()>=0
+   AND public.northstar_s2s_outbox_end_abandoned_claims()>=0;
+ROLLBACK;
+PSQL
+)
+[[ "$abandoned_leases_ok" == 't' ]] \
+  || fail "0257 the runtime could not end abandoned session leases: $abandoned_leases_ok"
+
 # Migration 0234: runtime keeps SELECT on the MIX-PAM operation journal and
 # updates or row-locks it only through eleven pinned capabilities.
 mix_pam_operation_acl_ok=$(control_psql --dbname="$database_name" \

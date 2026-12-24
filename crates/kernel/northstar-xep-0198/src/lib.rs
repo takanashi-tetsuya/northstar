@@ -21,7 +21,7 @@ pub use northstar_xep_core::{ExtensionDescriptor, StanzaKind, StanzaRoute, XepId
 // Re-export primary types and functions for ergonomic use
 pub use counter::{acknowledgement_delta, SmCounter};
 pub use error::{AckError, FailedReason, WireError};
-pub use negotiation::{resumability_allowed, resumed_offline_replay_eligible};
+pub use negotiation::{must_match_device, resumability_allowed, resumed_offline_replay_eligible};
 pub use wire::{
     build_a, build_enable, build_enabled, build_failed, build_failed_str,
     build_handled_count_too_high_stream_error, build_r, build_resume, build_resumed,

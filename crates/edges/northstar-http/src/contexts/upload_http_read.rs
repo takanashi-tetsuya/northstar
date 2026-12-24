@@ -33,8 +33,11 @@ impl<R: HttpRepositories> UploadHttpReadContext<R> {
         &self.trusted_proxies
     }
 
-    pub fn acquire_download(&self, ip: IpAddr) -> Option<UploadDownloadGuard> {
-        self.admission.as_ref()?.try_acquire_download(ip)
+    pub async fn wait_for_download(&self, ip: IpAddr) -> Option<UploadDownloadGuard> {
+        let admission = self.admission.as_ref()?;
+        admission
+            .wait_for(|| admission.try_acquire_download(ip))
+            .await
     }
 
     pub async fn public_file(&self, id: Uuid) -> anyhow::Result<Option<UploadSlot>> {
@@ -126,6 +129,7 @@ mod tests {
             semaphore: Arc::new(Semaphore::new(2)),
             by_ip: Arc::new(DashMap::new()),
             max_per_ip: 1,
+            waiting: Arc::new(Semaphore::new(1)),
         };
         let cloned = admission.clone();
         let first_ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
@@ -151,6 +155,7 @@ mod tests {
             semaphore: Arc::new(Semaphore::new(8)),
             by_ip: Arc::new(DashMap::new()),
             max_per_ip: 1,
+            waiting: Arc::new(Semaphore::new(1)),
         };
         let ipv4 = admission
             .try_acquire_download("192.0.2.1".parse().unwrap())

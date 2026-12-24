@@ -83,6 +83,19 @@ pub trait StreamSession: Send {
 
     fn has_sm_session(&self) -> bool;
 
+    /// The `<r/>` to write now that the client has stanzas to acknowledge. At most one is on the
+    /// way, so the transport may ask after every write.
+    fn take_sm_ack_request(&mut self, now: Instant) -> Option<&'static str>;
+
+    /// When the `<r/>` was written that the client has not answered yet.
+    fn sm_ack_requested_at(&self) -> Option<Instant>;
+
+    /// False while so much is unacknowledged that queued stanzas must wait for the client.
+    fn sm_window_open(&self) -> bool;
+
+    /// What to ask a client that has been silent, so that only a dead one reaches the idle limit.
+    fn liveness_probe(&mut self, now: Instant) -> Option<String>;
+
     fn checkpoint_sm(&mut self) -> impl Future<Output = anyhow::Result<()>> + Send;
 
     /// The reply the session kept for a frame that ended in

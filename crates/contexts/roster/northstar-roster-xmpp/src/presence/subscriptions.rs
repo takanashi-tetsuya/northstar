@@ -2,6 +2,7 @@
 
 use super::subscription_route::subscription_reply_allowed;
 use super::*;
+use crate::exact_presence::{ExactPresenceHost, PeerPresence};
 
 pub(super) async fn update_remote_presence_subscription<S: PresenceSession>(
     session: &S,
@@ -45,8 +46,40 @@ pub(super) async fn update_remote_presence_subscription<S: PresenceSession>(
     if transition.routed {
         session.roster_wake_outbox(Some(target_domain));
     }
+    // RFC 6121 sections 3.1.5 and 3.2.1: an approved contact sees the current presence of
+    // every available resource, and one that lost its subscription sees them go offline.
+    let presence = if transition.send_unavailable {
+        Some(PeerPresence::Unavailable)
+    } else {
+        (transition.routed && kind == "subscribed").then_some(PeerPresence::Current)
+    };
+    let actor = transition.actor.clone();
     finish_remote_presence_transition(session, &contact, transition).await;
+    if let Some(presence) = presence {
+        let actor_bare = format!("{}@{}", actor.username, session.session_local_domain());
+        if let Err(error) = session
+            .exact_presence_host()
+            .send_presence_to_peer(&actor, &actor_bare, &contact, presence)
+            .await
+        {
+            tracing::warn!(?error, owner = %actor_bare, %contact, "presence after a subscription change failed");
+        }
+    }
     Ok(SubscriptionMutationDisposition::Accepted(false))
+}
+
+/// [`ExactPresenceHost::withdraw_presence`] after a committed change: a failure is only logged.
+pub(crate) async fn withdraw_local_presence(
+    host: &impl ExactPresenceHost,
+    (owner, owner_bare): (&PresenceAccount, &str),
+    (recipient, recipient_bare): (&PresenceAccount, &str),
+) {
+    if let Err(error) = host
+        .withdraw_presence(owner, owner_bare, recipient, recipient_bare)
+        .await
+    {
+        tracing::warn!(?error, owner = %owner_bare, recipient = %recipient_bare, "presence withdrawal failed");
+    }
 }
 
 pub(super) async fn finish_remote_presence_transition<S: PresenceSession>(
@@ -123,7 +156,6 @@ pub(super) async fn update_presence_subscription<S: PresenceSession>(
         }
         _ => None,
     };
-    use crate::exact_presence::ExactPresenceHost;
     let host = session.exact_presence_host();
     let routes = if let Some((_, _, recipient, address)) = replay {
         match host.capture_presence_routes(address, recipient, true).await {
@@ -189,6 +221,12 @@ pub(super) async fn update_presence_subscription<S: PresenceSession>(
         {
             tracing::warn!(owner = %target.username, version = change.version, ?error, "failed to deliver committed target roster transition");
         }
+    }
+    if transition.withdraw_actor {
+        withdraw_local_presence(host, (&actor, &actor_jid), (&target, &target_jid)).await;
+    }
+    if transition.withdraw_target {
+        withdraw_local_presence(host, (&target, &target_jid), (&actor, &actor_jid)).await;
     }
     match transition.effect {
         LocalPresenceEffect::AutoApproved => {

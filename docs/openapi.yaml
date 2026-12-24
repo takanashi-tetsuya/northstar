@@ -594,6 +594,16 @@ paths:
       responses:
         "200": { description: Immutable uploaded bytes }
         "404": { description: Slot is missing, expired before upload, or not uploaded }
+  /uploads/{id}/{name}:
+    get:
+      summary: Download bytes stored in an XEP-0363 slot, with the file name in the address
+      description: This is the address a slot answer gives. Applications take the name and the kind of the file from its last segment; the server selects the file by its ID alone.
+      parameters:
+        - { in: path, name: id, required: true, schema: { type: string, format: uuid } }
+        - { in: path, name: name, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Immutable uploaded bytes }
+        "404": { description: Slot is missing, expired before upload, or not uploaded }
   /api/v1/admin/stats:
     get:
       summary: Read server counters

@@ -327,6 +327,8 @@ pub struct FederatedMessageRequest {
     pub carbon_eligible: bool,
     pub hints: String,
     pub voice_form: std::result::Result<Option<super::muc::MucVoiceForm>, MalformedMucStanza>,
+    /// The stanza is an error that says its sender cannot be reached.
+    pub recipient_is_gone: bool,
 }
 
 impl FederatedMessageRequest {
@@ -377,8 +379,32 @@ impl FederatedMessageRequest {
             carbon_eligible: should_carbon(root),
             hints: processing_hints_fragment(root, raw),
             voice_form,
+            recipient_is_gone: reports_missing_recipient(root),
         }
     }
+}
+
+/// Whether `root` is an error with a condition that other room services, too,
+/// take as the end of an occupancy.
+fn reports_missing_recipient(root: Node<'_, '_>) -> bool {
+    root.attribute("type") == Some("error")
+        && root
+            .children()
+            .filter(|node| node.is_element() && node.tag_name().name() == "error")
+            .flat_map(|error| error.children())
+            .any(|condition| {
+                condition.tag_name().namespace() == Some("urn:ietf:params:xml:ns:xmpp-stanzas")
+                    && matches!(
+                        condition.tag_name().name(),
+                        "gone"
+                            | "item-not-found"
+                            | "recipient-unavailable"
+                            | "redirect"
+                            | "remote-server-not-found"
+                            | "remote-server-timeout"
+                            | "service-unavailable"
+                    )
+            })
 }
 
 pub struct FederatedAdminItem {
@@ -723,6 +749,27 @@ async fn unregister_remote_occupant<H: MucHost>(
         departed = removed;
     }
     let serializable = SerializableMucOccupant::from(&departed);
+    if removal_status == Some(333) {
+        // The committed removal addresses the occupants that remain. The one
+        // removed did not ask for it, and its application would go on showing
+        // the room; the federation outbox keeps this until its server returns.
+        let notice = muc_presence_stanza_with_status(
+            &serializable,
+            &departed.full_jid,
+            true,
+            true,
+            false,
+            None,
+            true,
+            removal_status,
+            None,
+            None,
+        );
+        if !state.deliver_to_muc_occupant(&departed, notice).await {
+            tracing::debug!(room=%room_jid, nick=%departed.nick,
+                "a removed federated MUC occupant could not be told");
+        }
+    }
     let locally_empty = state.muc_occupants_for(&room_jid).is_empty();
 
     let removed_globally = if clustered_departure_room.is_some() {
@@ -786,15 +833,37 @@ async fn unregister_remote_occupant<H: MucHost>(
     Ok(())
 }
 
-/// Remove every remote actor bound to a closed authenticated S2S connection.
-/// A later stanza on another connection rebinds the endpoint before cleanup.
+/// Remove every remote actor bound to a revoked S2S connection or to the
+/// connection of a component. An ordinary S2S stream leaves its actors behind:
+/// they belong to the remote server, which opens another stream when it needs
+/// one, and room traffic for them waits in the federation outbox meanwhile.
 pub async fn federated_muc_connection_closed(
     state: &impl MucHost,
     authenticated_domain: &str,
     connection_id: uuid::Uuid,
 ) -> Result<()> {
-    let departed =
-        state.federated_muc_occupants_for_closed_connection(authenticated_domain, connection_id);
+    let departed = state.federated_muc_occupants_of(authenticated_domain, Some(connection_id));
+    for occupant in departed {
+        unregister_remote_occupant(state, occupant, Some(333)).await?;
+    }
+    Ok(())
+}
+
+/// Remove every remote actor of a server that stanzas have not reached for a
+/// while. They learn it (status 333) when their server can be reached again.
+pub async fn federated_muc_peer_unreachable(
+    state: &impl MucHost,
+    authenticated_domain: &str,
+) -> Result<()> {
+    let departed = state.federated_muc_occupants_of(authenticated_domain, None);
+    if departed.is_empty() {
+        return Ok(());
+    }
+    tracing::info!(
+        peer_domain = authenticated_domain,
+        occupants = departed.len(),
+        "removing the room occupants of a server that cannot be reached"
+    );
     for occupant in departed {
         unregister_remote_occupant(state, occupant, Some(333)).await?;
     }

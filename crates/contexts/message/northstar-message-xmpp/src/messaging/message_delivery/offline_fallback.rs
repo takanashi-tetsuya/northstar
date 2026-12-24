@@ -30,6 +30,10 @@ pub(super) async fn finish<S: MessageSession>(
     history_committed: bool,
 ) -> Result<Option<S::Action>> {
     if !delivered {
+        // No device needs to wake up for a receipt or a read marker.
+        let quiet = northstar_xml_builder::message_policy::is_signal_only_message(root);
+        let push_after_commit =
+            local_direct && state.message_service().direct_mode() != DirectPostCommitMode::Live;
         if direct_delivery_mode == DirectDeliveryMode::VolatileExplicitNoStore {
             // XEP-0334 no-store forbids every durable fallback, but it
             // does not forbid an online volatile delivery. Only report a
@@ -39,11 +43,14 @@ pub(super) async fn finish<S: MessageSession>(
         }
         if live_delivery_id.is_some() {
             *stored_offline = true;
-            if local_direct && state.message_service().direct_mode() != DirectPostCommitMode::Live {
+            if push_after_commit {
                 return Ok(Some(S::Action::none()));
             }
             // This check precedes the Push call; a provider request
             // already in flight cannot be recalled by a later transition.
+            if quiet {
+                return Ok(None);
+            }
             if let Err(error) = state.dispatch_push_notification(recipient.id).await {
                 state.personal_message_telemetry().post_accept_failed();
                 tracing::warn!(?error, recipient_id = %recipient.id, %recipient_stable_id, "durable direct MUC invite was accepted but push notification failed");
@@ -89,10 +96,7 @@ pub(super) async fn finish<S: MessageSession>(
                         ),
                         history_committed,
                         async {
-                            if local_direct
-                                && state.message_service().direct_mode()
-                                    != DirectPostCommitMode::Live
-                            {
+                            if quiet || push_after_commit {
                                 Ok(())
                             } else {
                                 state.dispatch_push_notification(recipient.id).await

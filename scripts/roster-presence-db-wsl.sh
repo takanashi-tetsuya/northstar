@@ -324,6 +324,9 @@ run_exact_ignored \
   roster::visibility_gates::ordinary_send_cannot_mix_block_and_privacy_during_default_edit_and_roster_change
 
 run_exact_ignored \
+  roster::visibility_gates::the_server_of_a_subscriber_may_ask_the_resource_that_the_subscriber_sees
+
+run_exact_ignored \
   session::pending_replay::pending_handoff_rechecks_block_and_stored_stanza_edit
 
 run_exact_ignored \

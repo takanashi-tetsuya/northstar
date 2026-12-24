@@ -33,4 +33,17 @@ impl ServerNode {
             federation_outbox: self.federation.federation_outbox.clone(),
         }
     }
+
+    /// Tells occupants of other servers that they have to join again,
+    /// because the previous process of this server ended their occupancy.
+    pub async fn notify_ended_remote_occupants(
+        &self,
+        occupants: &[northstar_room_application::muc_service::SerializableMucOccupant],
+    ) -> usize {
+        northstar_muc_xmpp::shutdown::notify_ended_remote_occupants(
+            &self.federation.federation_outbox,
+            occupants,
+        )
+        .await
+    }
 }

@@ -126,7 +126,6 @@ const SERVER_DISCO_FEATURES: &[&str] = &[
     "urn:xmpp:message-retract:1#tombstone",
     "urn:xmpp:hints",
     "http://jabber.org/protocol/muc",
-    northstar_xep_0363::NAMESPACE,
     "vcard-temp",
     "urn:xmpp:avatar:data",
     "urn:xmpp:avatar:metadata",
@@ -586,9 +585,6 @@ impl<H: DiscoveryHost> ProtocolSession<H> {
             .xmpp_extension_enabled(northstar_xep_0045::XEP_ID)
         {
             features.retain(|feature| *feature != northstar_xep_0045::XMLNS_MUC);
-        }
-        if !self.host().http_upload_enabled() {
-            features.retain(|feature| *feature != northstar_xep_0363::NAMESPACE);
         }
         if is_account
             && self
@@ -1068,6 +1064,8 @@ mod tests {
             "urn:xmpp:tm:1",
             "urn:xmpp:atm:1",
             "urn:xmpp:omemo:2",
+            // Slot requests are answered by the upload service.
+            northstar_xep_0363::NAMESPACE,
         ] {
             assert!(
                 !SERVER_DISCO_FEATURES.contains(&client_capability),

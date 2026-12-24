@@ -32,6 +32,13 @@ impl<R: HttpRepositories> UploadHttpWriteContext<R> {
         &self.trusted_proxies
     }
 
+    pub async fn wait_for_request(&self, ip: IpAddr) -> Option<UploadRequestGuard> {
+        self.admission
+            .as_ref()?
+            .wait_for(|| self.acquire_request(ip))
+            .await
+    }
+
     pub fn acquire_request(&self, ip: IpAddr) -> Option<UploadRequestGuard> {
         let admission = self.admission.as_ref()?;
         let permit = Arc::clone(&admission.semaphore).try_acquire_owned().ok()?;

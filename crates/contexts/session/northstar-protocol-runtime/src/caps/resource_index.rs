@@ -136,13 +136,21 @@ impl CapsResourceIndex {
         let changes_domain = previous_domain
             .as_deref()
             .is_some_and(|previous| previous != domain);
-        let domain_count = admission
-            .federated_per_domain
-            .get(&domain)
-            .copied()
-            .unwrap_or(0);
+        let domain_is_full = |admission: &CapsResourceAdmission| {
+            (adds_federated || changes_domain)
+                && admission
+                    .federated_per_domain
+                    .get(&domain)
+                    .is_some_and(|count| *count >= self.max_federated_per_domain)
+        };
+        if domain_is_full(&admission) {
+            self.evict_oldest_ended(&mut admission, Some(&domain));
+        }
+        if adds_federated && admission.federated >= self.max_federated {
+            self.evict_oldest_ended(&mut admission, None);
+        }
         if (adds_federated && admission.federated >= self.max_federated)
-            || ((adds_federated || changes_domain) && domain_count >= self.max_federated_per_domain)
+            || domain_is_full(&admission)
         {
             return None;
         }
@@ -180,6 +188,67 @@ impl CapsResourceIndex {
         admission.federated += 1;
         *admission.federated_per_domain.entry(domain).or_default() += 1;
         Some(owner)
+    }
+
+    /// Makes room for a new observation at the expense of the one that was not
+    /// used for the longest time among those whose stream has ended.
+    fn evict_oldest_ended(&self, admission: &mut CapsResourceAdmission, domain: Option<&str>) {
+        let oldest = self
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.stream_ended
+                    && domain.is_none_or(|domain| entry.federated_domain.as_deref() == Some(domain))
+            })
+            .min_by_key(|entry| entry.touched_at)
+            .map(|entry| entry.key().clone());
+        if let Some((_, observation)) = oldest.and_then(|full_jid| {
+            self.entries
+                .remove_if(&full_jid, |_, entry| entry.stream_ended)
+        }) {
+            release_observation_admission(admission, &observation);
+        }
+    }
+
+    /// Records that a federation stream ended. What its server said about its
+    /// resources stays true until that server says something else.
+    pub fn mark_federated_stream_ended(&self, connection_id: uuid::Uuid) {
+        for mut entry in self.entries.iter_mut() {
+            if entry.owner.federated_connection() == Some(connection_id) {
+                entry.stream_ended = true;
+            }
+        }
+    }
+
+    /// Forgets the resources of a server that cannot be reached, except those
+    /// that an open stream has announced.
+    pub fn remove_ended_of_domain(&self, domain: &str) {
+        let mut admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.entries.retain(|_, entry| {
+            let forgotten = entry.stream_ended && entry.federated_domain.as_deref() == Some(domain);
+            if forgotten {
+                release_observation_admission(&mut admission, entry);
+            }
+            !forgotten
+        });
+    }
+
+    /// Forgets a resource that its server reported as offline, over whichever
+    /// stream.
+    pub fn remove_federated_resource(&self, full_jid: &str) {
+        let mut admission = self
+            .admission
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let removed = self.entries.remove_if(full_jid, |_, observation| {
+            observation.owner.federated_connection().is_some()
+        });
+        if let Some((_, observation)) = removed {
+            release_observation_admission(&mut admission, &observation);
+        }
     }
 
     pub fn owner(&self, full_jid: &str) -> Option<CapsObservationOwner> {
@@ -636,6 +705,7 @@ fn new_caps_observation(
         consecutive_failures: 0,
         touched_at: now,
         federated_domain,
+        stream_ended: false,
         summary_bytes,
     }
 }

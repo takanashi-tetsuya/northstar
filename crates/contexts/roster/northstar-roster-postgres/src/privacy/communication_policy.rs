@@ -16,6 +16,18 @@ pub async fn read_communication_policies<'e>(
     read_policies(executor, queries, None, false).await
 }
 
+/// Whether the peer is the server of somebody who receives the owner's presence.
+///
+/// Such a server asks the owner's resource which PEP events it wants
+/// (XEP-0163 section 4.3.2, XEP-0115). It has seen the presence, so an answer
+/// reveals nothing new. Without one, contacts on other servers never send that
+/// resource their events, such as a new OMEMO device.
+const PEER_SERVES_A_SUBSCRIBER: &str = "EXISTS (
+    SELECT 1 FROM roster_items contact
+     WHERE requested.peer_is_server AND contact.owner_id = account.id
+       AND contact.subscription IN ('from', 'both')
+       AND split_part(contact.contact_jid, '@', 2) = requested.peer_domain)";
+
 /// Fence recipient names and optionally require a roster grant in the same snapshot.
 pub(super) async fn read_resource_policy<'e>(
     executor: impl sqlx::Executor<'e, Database = Postgres>,
@@ -54,6 +66,12 @@ async fn read_policies<'e>(
         .map(|(position, (query, peer))| request_row(position, query, peer, resource_owner))
         .collect();
 
+    let peer_serves_a_subscriber = if require_subscription {
+        PEER_SERVES_A_SUBSCRIBER
+    } else {
+        "FALSE"
+    };
+
     // For a local peer, the owner shares the peer's domain. The projection of
     // the peer's bare JID supplies the shared domain key and the exact-account
     // key, whose localpart is replaced using the owner row in this snapshot.
@@ -66,7 +84,7 @@ async fn read_policies<'e>(
                  position bigint, owner_id uuid, expected_auth_generation bigint,
                  connection_id uuid, expects_active bool, peer_bare text, peer_domain text,
                  local_peer_name text, owner_block_keys jsonb, peer_block_keys jsonb,
-                 expected_name text, owner_domain text)
+                 expected_name text, owner_domain text, peer_is_server bool)
          ), account_policy AS MATERIALIZED (
              SELECT requested.position,
                     account.id IS NOT NULL AND NOT account.is_disabled
@@ -90,14 +108,15 @@ async fn read_policies<'e>(
                                           ELSE candidate.jid END
                                  FROM jsonb_array_elements_text(requested.peer_block_keys)
                                       AS candidate(jid)))
-                    ) AS peer_blocks
+                    ) AS peer_blocks,
+                    {peer_serves_a_subscriber} AS peer_serves_a_subscriber
                FROM requested
                LEFT JOIN users account ON account.id = requested.owner_id
                LEFT JOIN users peer_account ON peer_account.username = requested.local_peer_name
                    AND NOT peer_account.is_disabled
          ), privacy AS ({PRIVACY_DECISION_FACTS})
          SELECT privacy.*, account_policy.current_account, account_policy.owner_blocks,
-                account_policy.peer_blocks
+                account_policy.peer_blocks, account_policy.peer_serves_a_subscriber
            FROM privacy JOIN account_policy ON account_policy.position = privacy.privacy_position
           ORDER BY privacy.privacy_position, privacy.item_order"
     );
@@ -167,6 +186,7 @@ fn request_row(
         "peer_block_keys": peer_block_keys,
         "expected_name": resource_owner.and_then(|(name, _)| name),
         "owner_domain": resource_owner.map(|(_, domain)| domain),
+        "peer_is_server": peer.localpart().is_none() && peer.resourcepart().is_none(),
     })
 }
 
@@ -186,7 +206,8 @@ fn read_decision(
                 && !matches!(
                     first.try_get::<Option<&str>, _>("subscription")?,
                     Some("from" | "both")
-                ))
+                )
+                && !first.try_get::<bool, _>("peer_serves_a_subscriber")?)
                 || privacy_denies_from_facts(rows, &peer.to_string(), query.kind)?)
         },
     )

@@ -132,7 +132,7 @@ const STATIC_LITERAL_ALLOWLIST = [
 // to parsed start-tag ranges (xml-builder remove_default_namespace_declarations).
 const REVIEWED_TEXT_REWRITES = [
   {
-    file: 'crates/edges/northstar-s2s/src/inbound/negotiation.rs',
+    file: 'crates/contexts/federation/northstar-federation-core/src/dialback.rs',
     literal: "<db:{name} xmlns:db='{DIALBACK_NS}'",
     reason: 'parser-only: binds the dialback prefix of a received element so it can be parsed',
   },

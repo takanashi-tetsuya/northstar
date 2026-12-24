@@ -286,6 +286,10 @@ cargo test --locked --offline -p northstar-db-it \
   room::muc_live_audience::disabled_account_is_rejected_under_the_user_fence \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::muc_live_audience::a_new_connection_of_the_same_full_jid_replaces_its_earlier_occupancy \
+  room::muc_live_audience::a_restarted_server_ends_the_occupancies_that_cannot_be_resumed \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc_lifecycle_effects::occupied_locked_room_expiry_revokes_the_creator_and_returns_exact_effects \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \

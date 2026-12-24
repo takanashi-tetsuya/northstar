@@ -582,6 +582,10 @@ pub fn build_enable(resume: bool, max: Option<u32>, location: Option<&str>) -> S
 }
 
 /// Builds an `<enabled xmlns='urn:xmpp:sm:3'/>` string.
+///
+/// Without resumption the `resume` attribute is left out, as its default is
+/// false: libstrophe takes any value of it for "true", misses the ID and ends
+/// the connection.
 pub fn build_enabled(
     id: Option<&str>,
     resume: bool,
@@ -590,7 +594,7 @@ pub fn build_enabled(
 ) -> String {
     XmlElement::namespaced("enabled", SM_NS)
         .optional_attr("id", id)
-        .attr("resume", if resume { "true" } else { "false" })
+        .optional_attr("resume", resume.then_some("true"))
         .optional_attr("max", max)
         .optional_attr("location", location)
         .finish()
@@ -825,6 +829,10 @@ mod tests {
         assert_eq!(parsed_enable.max, Some(300));
         assert_eq!(parsed_enable.location.as_deref(), Some("xmpp.example.org"));
 
+        assert_eq!(
+            build_enabled(None, false, None, None),
+            "<enabled xmlns='urn:xmpp:sm:3'/>"
+        );
         let enabled_xml = build_enabled(Some("bearer123"), true, Some(60), None);
         let doc = Document::parse(&enabled_xml).unwrap();
         let parsed_enabled = parse_enabled(doc.root_element()).unwrap();

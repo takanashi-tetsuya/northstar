@@ -1,3 +1,4 @@
+use crate::exact_presence::PeerPresence;
 use crate::{
     FederatedPresenceEffect, FederatedPresenceHandoff, FederatedPresenceHost,
     FederatedPresenceOwnerHost,
@@ -34,6 +35,45 @@ pub(super) async fn send_current_presence_to_remote(
     replay(state, account, handoff, contact, routes, None).await;
 }
 
+/// Shows the owner's resources to a contact on another server after a change this server
+/// committed: approving the contact or revoking its subscription (RFC 6121 sections 3.1.5
+/// and 3.2.1).
+pub async fn send_presence_to_peer(
+    state: &impl FederatedPresenceOwnerHost,
+    owner: &PresenceAccount,
+    owner_bare: &str,
+    contact: &str,
+    presence: PeerPresence,
+) -> anyhow::Result<()> {
+    let routes = state.capture_federated_presence(owner_bare, owner).await?;
+    if routes.is_empty() {
+        return Ok(());
+    }
+    let contact = northstar_xmpp_types::jid::CanonicalJid::parse_bare(contact)?;
+    let sender = contact.bare();
+    let kind = (presence == PeerPresence::Unavailable).then_some("unavailable");
+    let stanza = replay_request(&sender, owner_bare, kind);
+    let handoff = FederatedPresenceHandoff {
+        target: owner_bare,
+        sender: &sender,
+        remote_peer: contact.domainpart(),
+        stanza: &stanza,
+        effect: FederatedPresenceEffect::Replay,
+    };
+    state
+        .handoff_federated_presence(owner, handoff, &routes)
+        .await?;
+    Ok(())
+}
+
+fn replay_request(contact: &str, owner: &str, kind: Option<&str>) -> String {
+    XmlElement::namespaced("presence", "jabber:client")
+        .attr("from", contact)
+        .attr("to", owner)
+        .optional_attr("type", kind)
+        .finish()
+}
+
 async fn replay(
     state: &(impl FederatedPresenceHost + FederatedPresenceOwnerHost),
     account: &PresenceAccount,
@@ -42,11 +82,7 @@ async fn replay(
     routes: &[PresenceRoute],
     kind: Option<&str>,
 ) {
-    let stanza = XmlElement::namespaced("presence", "jabber:client")
-        .attr("from", contact)
-        .attr("to", handoff.target)
-        .optional_attr("type", kind)
-        .finish();
+    let stanza = replay_request(contact, handoff.target, kind);
     let handoff = FederatedPresenceHandoff {
         sender: contact,
         stanza: &stanza,

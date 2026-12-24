@@ -53,7 +53,7 @@ const stanzaIntent = await xmppPowIntent(
 assert.equal(stanzaIntent.method, 'XMPP');
 assert.match(stanzaIntent.body_sha256, /^[A-Za-z0-9_-]{43}$/);
 
-assert.match(envExample, /^ABUSE_MESSAGE_FREE_BURST=60$/m,
+assert.match(envExample, /^ABUSE_MESSAGE_FREE_BURST=240$/m,
   'the deployment example must agree with the Rust default');
 assert.match(abuse, /prefetched_message_challenge_remains_sufficient/,
   'parallel message challenges must be revalidated against the live rate-limit step');

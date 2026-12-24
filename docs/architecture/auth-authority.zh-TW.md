@@ -100,7 +100,7 @@ runtime 讀不到授權表，也拿不到授權 id 以外的材料：bearer 與 
 | --- | --- | --- | --- |
 | `northstar_api_session_create`（0174） | 建立 REST session | 證明（`api_session` 授權） | 在 REST 登入與 passkey 登入的大交易內，與冪等回應同時提交 |
 | `northstar_fast_issue`（0173） | 寫入 FAST token | 證明（`fast_token` 授權） | 在 SASL 提交與 passkey 登入的交易內，與 token 輪替與路由租約同時提交 |
-| `northstar_user_change_password_stream`（0108） | 串流改密 | 搬 | 生產程式沒有呼叫端（只剩測試輔助函式），可以整個移到 `auth` 分區 |
+| `northstar_user_change_password_stream`（0108） | 串流改密 | 搬 | 移到 `auth` 分區。當時誤判為沒有生產呼叫端：XEP-0077 改密仍由 runtime 呼叫，分離角色的部署因此無法從用戶端改密，0256 補上 `northstar_user_change_own_password` |
 | `northstar_user_apply_login`（0108） | 登入成功的圍欄與 SCRAM 驗證值升級 | 證明（`scram_upgrade` 授權） | 不帶 SCRAM 欄位時只更新 `last_login_at`，不需要授權；帶 SCRAM 欄位時必須消費授權 |
 | `northstar_user_change_password_api`（0108／0238） | REST 改密 | 留 | 要求呼叫端自己的 bearer，而 bearer 只能經 `api_session` 授權建立 |
 | `northstar_user_consume_recovery_generation`（0238） | 推進復原世代 | 留 | 同上，綁定 bearer |
@@ -117,6 +117,7 @@ runtime 讀不到授權表，也拿不到授權 id 以外的材料：bearer 與 
 | `northstar_api_session_hold`／`logout`／`revoke_account`／`cleanup`（0174） | session 的鎖與撤銷 | 留 | 只鎖住或結束 session |
 | `northstar_fast_candidates`／`advance`／`finalize`／`revoke_account`／`cleanup`（0173） | FAST 驗證流程 | 留 | 不寫入新的 token 材料：推進計數、把 `new` 升為目前槽位或撤銷 |
 | `northstar_user_set_status_api`、`northstar_user_revoke_compromised_credentials_api`（0237） | 停用與撤銷 | 留 | 綁定管理員 bearer，只撤銷 |
+| `northstar_user_change_own_password`（0256） | 串流改自己的密碼（XEP-0077） | 留 | 必須出示該帳號仍存活串流的憑證（0240），否則 `42501`；寫入與撤銷沿用 0108 的函式 |
 | `northstar_user_reset_password_api`（0255） | 管理員重設他人密碼 | 留 | 綁定管理員 bearer；拒絕自己的帳號與刪除中的帳號，同時撤銷該帳號的 session、FAST token 與恢復 token |
 | `northstar_sm_create` 等 XEP-0198 capability（0114） | 恢復 token | 留 | `northstar_sm_claim` 要求已認證的帳號 id，恢復 token 不能單獨登入 |
 | XEP-0133 的 runtime capability（`northstar_admin_command_create_user`、`reset_user_password` 等） | 管理指令 | 留（階段 3 綁定串流憑證） | 要求 `northstar_commands` 發出的 claim token；actor 由串流提供，階段 3 改為由串流憑證核對 |

@@ -2108,8 +2108,8 @@ above for a runtime login that runs SQL without the process's secrets:
 - The new `northstar_auth` login (`LOGIN NOINHERIT`, connection limit 16, no relation
   privilege) is the only role that executes the `auth` partition of the canonical
   manifest: `northstar_auth_grant_issue(text,uuid,int8,bytea)` and
-  `northstar_user_change_password_stream`, which has no production caller and so
-  leaves the runtime entirely. The server opens it as a separate pool of at most four
+  `northstar_user_change_password_stream`, which leaves the runtime (`0256` calls it for a
+  live stream of the account). The server opens it as a separate pool of at most four
   connections from `AUTH_DATABASE_URL_FILE` (secret `auth_database_url`) and attests it
   at startup like the command pool.
 - `northstar_auth_grant_issue` stores a one-time grant bound to a purpose
@@ -2507,6 +2507,22 @@ the exact resume claim. No other table or grant changes.
 calls it with the administrator's own API session bearer, as for the capabilities of `0237`; it
 refuses the account that authorizes the request, ends the sessions of the target account and
 writes `admin.user.password.change`. No table or grant changes.
+
+[Migration `0256`](../migrations/0256_own_password_change.sql) adds
+`northstar_user_change_own_password`, the XEP-0077 password change. Since `0239` the runtime
+could no longer execute `northstar_user_change_password_stream`, so a deployment with separated
+logins refused every password change from an XMPP client. The runtime calls the new capability
+with the credential of a live stream of the account (`0240`); without one it raises `42501`. No
+table or grant changes, and the routine of `0108` stays with the authentication login.
+
+[Migration `0257`](../migrations/0257_abandoned_session_leases.sql) adds
+`northstar_session_end_abandoned_leases`, which ends the live leases of
+`deployment_session_leases` and `sm_resume_sessions` and deletes no row, and
+`northstar_cluster_muc_occupancy_end_abandoned`, which does the same for active occupants of
+`cluster_muc_occupancies` whose stream cannot be resumed, and
+`northstar_s2s_outbox_end_abandoned_claims`, which does it for claimed rows of `s2s_outbox`. A core process without a cluster calls them once
+before it accepts connections, while an advisory lock on its control connection shows that no
+other core process runs. No table or grant changes.
 
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether

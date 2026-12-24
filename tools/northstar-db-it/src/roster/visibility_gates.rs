@@ -173,6 +173,65 @@ async fn iq_visibility_cannot_combine_an_old_roster_grant_with_a_new_policy_allo
 
 #[tokio::test]
 #[ignore = "requires a random-schema TEST_DATABASE_URL"]
+async fn the_server_of_a_subscriber_may_ask_the_resource_that_the_subscriber_sees() {
+    let database = IsolatedDatabase::create("vis_peer_server").await;
+    let pool = &database.pool;
+    let owner = user(pool, "bob").await;
+    upsert_roster(pool, owner.id, "carol@remote.test", None, &[])
+        .await
+        .unwrap();
+    let service = service(pool);
+    let route = route(owner.id, owner.auth_generation, Uuid::new_v4());
+    let allowed = async |peer: &'static str| {
+        service
+            .allows_resource_stanza(
+                ResourceStanzaPolicy {
+                    peer,
+                    ..iq_policy(&route)
+                },
+                true,
+            )
+            .await
+            .unwrap()
+    };
+    for (subscription, visible) in [
+        ("none", false),
+        ("to", false),
+        ("from", true),
+        ("both", true),
+    ] {
+        sqlx::query("UPDATE roster_items SET subscription=$2 WHERE owner_id=$1")
+            .bind(owner.id)
+            .bind(subscription)
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(allowed("remote.test").await, visible, "{subscription}");
+        assert_eq!(
+            allowed("carol@remote.test/Phone").await,
+            visible,
+            "{subscription}"
+        );
+    }
+    for stranger in [
+        "other.test",
+        "conference.remote.test",
+        "remote.test/resource",
+        "mallory@remote.test",
+    ] {
+        assert!(!allowed(stranger).await, "{stranger}");
+    }
+    sqlx::query("INSERT INTO blocked_jids (owner_id, blocked_jid) VALUES ($1,'remote.test')")
+        .bind(owner.id)
+        .execute(pool)
+        .await
+        .unwrap();
+    assert!(!allowed("remote.test").await);
+    database.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a random-schema TEST_DATABASE_URL"]
 async fn ordinary_send_cannot_mix_block_and_privacy_during_default_edit_and_roster_change() {
     let database = IsolatedDatabase::create("vis_send_swap").await;
     let pool = &database.pool;

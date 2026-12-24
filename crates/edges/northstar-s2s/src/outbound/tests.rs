@@ -203,6 +203,25 @@ async fn authenticated_route_recovery_integrates_with_fifo_and_leased_failure_co
             .is_empty()
     );
 
+    // A new stream from the peer brings the next attempt forward once, even
+    // though this stanza cannot use a stream for another local domain.
+    assert!(
+        !retry_after_peer_returned(&dispatch, &registry, "other.remote.test")
+            .await
+            .unwrap()
+    );
+    assert!(retry_after_peer_returned(&dispatch, &registry, target)
+        .await
+        .unwrap());
+    assert!(!retry_after_peer_returned(&dispatch, &registry, target)
+        .await
+        .unwrap());
+    let head = northstar_federation_postgres::s2s_route_recovery_head(&pool, target)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(head.retry_due && head.id == head_id);
+
     let leased_target = "leased.remote.test";
     let leased_domains = vec![leased_target.to_owned()];
     let leased_id = enqueue_authenticated_recovery_test_row(
@@ -637,6 +656,16 @@ fn negotiation_features_require_exact_elements_and_namespaces() {
         "urn:ietf:params:xml:ns:xmpp-tls"
     ));
 
+    assert!(sasl_failure(
+        "<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>"
+    ));
+    for other in [
+        "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>",
+        "<failure xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>",
+        "<failure",
+    ] {
+        assert!(!sasl_failure(other), "{other}");
+    }
     assert!(valid_empty_negotiation_element(
         "<proceed xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>",
         "proceed",

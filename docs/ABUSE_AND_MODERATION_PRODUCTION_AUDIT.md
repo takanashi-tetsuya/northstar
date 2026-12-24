@@ -52,7 +52,7 @@ The default policies are:
 | Registration | One attempt per window | Strict IP policy and invitation validation when enabled |
 | Login/SASL | Five failures per address and account | One address waits after 20 failures over all accounts, one account after 50 over all addresses; addresses the account used in the last 30 days and FAST tokens answer only for the pair |
 | Password/account change | Three attempts | Separate high-value-operation policy |
-| Message | 60 per window (`ABUSE_MESSAGE_FREE_BURST`) | Operation `n` after the burst costs `n^2 * base` |
+| Message, typing notification, reaction and read marker | 240 per window and account (`ABUSE_MESSAGE_FREE_BURST`) | Operation `n` after the burst costs `n^2 * base` |
 | Report | No free attempt | Proof-of-work starts at twice the base factor |
 | Appeal | No free attempt | Eight times the base factor and at least a 15-second wait |
 
@@ -72,7 +72,9 @@ Registration remains intentionally IP-primary.
 Proof-of-work is a Northstar extension, not an XMPP standard. A standard XMPP
 client needs no solver during the normal allowance. When it exceeds a policy it
 receives the standard retryable `wait/resource-constraint` stanza error and can
-continue after cooldown. SASL anti-abuse backend failures return
+continue after cooldown. A message refused only because it lacks a proof adds no
+penalty: such a client stays at the allowance of each window. Otherwise its own
+typing notifications and read markers would prolong the refusal for hours. SASL anti-abuse backend failures return
 `temporary-auth-failure`; they are not misreported as an incorrect password.
 Message and registration backend failures fail closed before the acceptance
 boundary with standard retryable errors.

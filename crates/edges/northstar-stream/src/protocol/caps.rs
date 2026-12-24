@@ -496,29 +496,21 @@ pub async fn observe_federated_caps<
         return FederatedCapsObservationResult::Accepted;
     }
     let Ok(full_jid) = northstar_xmpp_types::jid::canonical_session_key(full_jid) else {
-        return FederatedCapsObservationResult::StaleOwner;
+        return FederatedCapsObservationResult::InvalidResource;
     };
     if resource_epoch.resource() != full_jid {
         debug_assert_eq!(resource_epoch.resource(), full_jid);
-        return FederatedCapsObservationResult::StaleOwner;
+        return FederatedCapsObservationResult::InvalidResource;
     }
     if presence
         .attribute("type")
         .is_some_and(|kind| kind != "available")
     {
-        if state
-            .caps_by_jid()
-            .owner(&full_jid)
-            .is_some_and(|owner| owner.federated_connection() != Some(connection_id))
-        {
-            return FederatedCapsObservationResult::StaleOwner;
-        }
-        state
-            .caps_by_jid()
-            .remove_federated_resource_if_connection(&full_jid, connection_id);
-        state
-            .pending_caps()
-            .remove_federated_resource_if_connection(&full_jid, connection_id);
+        // The server of the resource may use another stream than the one that
+        // announced it, for example after a restart. Refusing its word would
+        // show the resource as online for good.
+        state.caps_by_jid().remove_federated_resource(&full_jid);
+        state.pending_caps().remove_resource(&full_jid);
         return FederatedCapsObservationResult::Accepted;
     }
     let domain = northstar_xmpp_types::jid::CanonicalJid::parse(&full_jid)
@@ -542,8 +534,9 @@ pub async fn observe_federated_caps<
     FederatedCapsObservationResult::Accepted
 }
 
-/// Retires every observation owned by one authenticated federation/component
-/// transport. Each resource crosses the same gate as presence, responses and
+/// Retires every observation owned by one revoked federation stream or by the
+/// connection of a component. Other streams only end, and what they announced
+/// stays known. Each resource crosses the same gate as presence, responses and
 /// effects, while the compare-remove still checks the exact connection so a
 /// newer stream's same-full-JID observation survives teardown ABA.
 pub async fn federated_caps_connection_closed<H: SessionCapsHost>(

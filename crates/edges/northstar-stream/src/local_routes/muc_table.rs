@@ -381,13 +381,13 @@ pub fn validated_local_muc_occupant_in(
         .map(|occupant| occupant.value().clone())
 }
 
-/// Identify only federated occupants owned by the closing authenticated
-/// transport. The caller later removes each exact incarnation, so a
-/// rebind that happens after this snapshot cannot be removed by cleanup.
-pub fn federated_muc_occupants_for_closed_connection_in(
+/// Identify the federated occupants of one server, or only those bound to
+/// one of its connections. The caller later removes each exact incarnation, so
+/// a rebind that happens after this snapshot cannot be removed by cleanup.
+pub fn federated_muc_occupants_of_in(
     occupants: &DashMap<String, MucOccupant>,
     authenticated_domain: &str,
-    connection_id: uuid::Uuid,
+    connection_id: Option<uuid::Uuid>,
 ) -> Vec<MucOccupant> {
     let Ok(expected_domain) = northstar_xmpp_types::jid::prepare_domainpart(authenticated_domain)
     else {
@@ -405,8 +405,8 @@ pub fn federated_muc_occupants_for_closed_connection_in(
             };
             (northstar_xmpp_types::jid::prepare_domainpart(authenticated_domain)
                 .is_ok_and(|domain| domain == expected_domain)
-                && *bound_connection == connection_id)
-                .then(|| entry.value().clone())
+                && connection_id.is_none_or(|expected| *bound_connection == expected))
+            .then(|| entry.value().clone())
         })
         .collect()
 }
@@ -528,17 +528,13 @@ impl LocalMucOccupantTable {
         )
     }
 
-    /// See [`federated_muc_occupants_for_closed_connection_in`].
-    pub fn federated_muc_occupants_for_closed_connection(
+    /// See [`federated_muc_occupants_of_in`].
+    pub fn federated_muc_occupants_of(
         &self,
         authenticated_domain: &str,
-        connection_id: uuid::Uuid,
+        connection_id: Option<uuid::Uuid>,
     ) -> Vec<MucOccupant> {
-        federated_muc_occupants_for_closed_connection_in(
-            &self.0,
-            authenticated_domain,
-            connection_id,
-        )
+        federated_muc_occupants_of_in(&self.0, authenticated_domain, connection_id)
     }
 }
 
@@ -732,19 +728,21 @@ mod tests {
             other_connection,
         );
 
-        let departed = federated_muc_occupants_for_closed_connection_in(
-            &occupants,
-            "remote.example",
-            closing_connection,
-        );
+        let departed =
+            federated_muc_occupants_of_in(&occupants, "remote.example", Some(closing_connection));
         assert_eq!(departed.len(), 1);
         assert_eq!(departed[0].connection_id, closing_connection);
-        assert!(federated_muc_occupants_for_closed_connection_in(
+        assert!(federated_muc_occupants_of_in(
             &occupants,
             "other.example",
-            closing_connection,
+            Some(closing_connection),
         )
         .is_empty());
+
+        assert_eq!(
+            federated_muc_occupants_of_in(&occupants, "remote.example", None).len(),
+            2
+        );
 
         let mut rebound = occupant(Uuid::new_v4(), Uuid::new_v4());
         rebound.endpoint = MucOccupantEndpoint::Federated {

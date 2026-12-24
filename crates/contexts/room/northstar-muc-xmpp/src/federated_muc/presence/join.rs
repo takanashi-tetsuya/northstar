@@ -252,6 +252,7 @@ pub(super) async fn join(
             && committed.actor.owner_node_id == state.federated_muc_owner_node_id(),
         "committed MUC join changed the federated principal or owner"
     );
+    crate::muc::join::projection::remove_replaced_occupant(state, &room_jid, &committed);
     crate::muc::join::projection::apply_committed_join(&mut occupant, &mut room, &committed)?;
     let cluster_event_id = Some(cluster_operation_id.to_string());
     if let Err(error) = state

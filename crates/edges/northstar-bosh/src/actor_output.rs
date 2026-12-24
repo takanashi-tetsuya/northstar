@@ -86,7 +86,20 @@ impl<H: BoshHost> BoshActor<H> {
         let Some(item) = self.protocol.csi_filter_outbound(item) else {
             return true;
         };
-        self.record_and_push_item(item, operation).await
+        if !self.record_and_push_item(item, operation).await {
+            return false;
+        }
+        self.request_sm_ack();
+        true
+    }
+
+    /// Asks for the acknowledgement of what this response carries. Without room it waits for a later stanza.
+    pub(super) fn request_sm_ack(&mut self) {
+        if self.has_output_capacity() {
+            if let Some(request) = self.protocol.take_sm_ack_request(Instant::now()) {
+                let _ = self.push_output(request.to_owned());
+            }
+        }
     }
 
     /// Ends the session after a frame's budget expired during its counted

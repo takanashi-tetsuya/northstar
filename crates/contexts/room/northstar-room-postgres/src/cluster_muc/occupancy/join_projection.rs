@@ -1,6 +1,6 @@
 use super::*;
 use northstar_room_application::muc_service::{MucJoinProjection, SerializableMucOccupant};
-use northstar_room_core::stanza::muc_occupant_id;
+use northstar_room_core::{occupancy::MucOccupantRoute, stanza::muc_occupant_id};
 
 pub(super) async fn password_matches(
     tx: &mut Transaction<'_, Postgres>,
@@ -20,6 +20,7 @@ pub(super) async fn read(
     request: MucJoinProjectionRequest<'_>,
     room: &RoomAuthority,
     actor: ClusterMucOccupancy,
+    replaced: Option<ClusterMucOccupancyTarget>,
     audience: &[ClusterMucAudienceSnapshot],
 ) -> Result<MucJoinProjection> {
     let room_id = actor.room_id;
@@ -90,6 +91,12 @@ pub(super) async fn read(
     Ok(MucJoinProjection {
         occupant_id: muc_occupant_id(&secret, &actor.bare_jid),
         actor,
+        replaced: replaced.map(|earlier| MucOccupantRoute {
+            nick: earlier.nick,
+            full_jid: earlier.full_jid,
+            connection_id: earlier.connection_uuid,
+            cluster_epoch: earlier.occupant_incarnation,
+        }),
         non_anonymous: room.non_anonymous,
         logging_enabled: room.logging_enabled,
         max_occupants: room.max_occupants,

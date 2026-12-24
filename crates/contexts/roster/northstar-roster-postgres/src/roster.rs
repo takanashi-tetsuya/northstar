@@ -139,6 +139,8 @@ pub struct RemotePresenceTransition {
     pub subscription: String,
     pub change: Option<RosterChange>,
     pub routed: bool,
+    /// The contact lost its view of the account's presence.
+    pub send_unavailable: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]

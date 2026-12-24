@@ -3,6 +3,7 @@
 //! offline replay ownership of durable deliveries, with the adapters of the
 //! matching session-application ports.
 
+pub mod abandoned_sessions;
 pub mod capacity;
 pub mod capacity_maintenance_repository;
 pub mod cluster_authority_repository;

@@ -125,7 +125,7 @@ impl<H: BoshHost> BoshActor<H> {
                         None => break,
                     }
                 }
-                stanza = self.outbound.recv(), if self.has_output_capacity() => {
+                stanza = self.outbound.recv(), if self.has_output_capacity() && self.protocol.sm_window_open() => {
                     match stanza {
                         Some(stanza) => {
                             let operation = self.begin_ownership_operation(northstar_delivery_core::bosh_ownership::OperationKind::Outbound);
@@ -532,6 +532,7 @@ impl<H: BoshHost> BoshActor<H> {
                             failure = Some(ResponseEnd::StreamError);
                             break;
                         }
+                        self.request_sm_ack();
                     }
                     Err(FrameFailure::Backend(error)) => {
                         tracing::debug!(?error, "BOSH XMPP stanza processing failed");

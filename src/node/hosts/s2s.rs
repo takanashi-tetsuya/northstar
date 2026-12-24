@@ -201,6 +201,11 @@ impl S2sHost for ServerNode {
         .await
     }
 
+    fn federated_caps_stream_ended(&self, connection_id: Uuid) {
+        self.caps_by_jid()
+            .mark_federated_stream_ended(connection_id);
+    }
+
     async fn federated_caps_connection_closed(&self, connection_id: Uuid) {
         northstar_stream::protocol::caps::federated_caps_connection_closed(self, connection_id)
             .await;
@@ -217,6 +222,11 @@ impl S2sHost for ServerNode {
             connection_id,
         )
         .await
+    }
+
+    async fn federated_peer_unreachable(&self, peer_domain: &str) -> anyhow::Result<()> {
+        self.caps_by_jid().remove_ended_of_domain(peer_domain);
+        northstar_muc_xmpp::federated_muc::federated_muc_peer_unreachable(self, peer_domain).await
     }
 
     async fn peer_connection_authenticated(

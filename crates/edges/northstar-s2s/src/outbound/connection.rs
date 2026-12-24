@@ -159,6 +159,7 @@ pub async fn connect_and_multiplex<H: S2sHost>(
     connection_id: uuid::Uuid,
     disconnect: tokio_util::sync::CancellationToken,
 ) -> Result<()> {
+    let revoked = disconnect.clone();
     let result = AssertUnwindSafe(connect_and_multiplex_inner(
         state,
         source_domain,
@@ -171,12 +172,23 @@ pub async fn connect_and_multiplex<H: S2sHost>(
     ))
     .catch_unwind()
     .await;
-    state.federated_caps_connection_closed(connection_id).await;
+    if revoked.is_cancelled() {
+        state.federated_caps_connection_closed(connection_id).await;
+    } else {
+        state.federated_caps_stream_ended(connection_id);
+    }
     state.peer_connection_closed(connection_id).await;
-    let cleanup =
-        AssertUnwindSafe(state.federated_muc_connection_closed(target_domain, connection_id))
-            .catch_unwind()
-            .await;
+    let cleanup = AssertUnwindSafe(async {
+        if revoked.is_cancelled() {
+            state
+                .federated_muc_connection_closed(target_domain, connection_id)
+                .await
+        } else {
+            Ok(())
+        }
+    })
+    .catch_unwind()
+    .await;
     match result {
         Ok(result) => match cleanup {
             Ok(Ok(())) => result,

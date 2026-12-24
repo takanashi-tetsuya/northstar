@@ -718,3 +718,150 @@ async fn resumable_binding_lease_transfers_only_after_transport_publication() {
             .unwrap()
     );
 }
+
+/// A killed server leaves its sessions live until their leases end. The next
+/// process ends them at once: the stream can be resumed, or its resource
+/// bound again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TEST_DATABASE_URL PostgreSQL database"]
+async fn sessions_of_a_stopped_process_can_be_resumed_or_bound_again_at_once() {
+    use northstar_session_postgres::abandoned_sessions;
+    let pool = migrated_pool(4).await;
+    northstar_session_postgres::capacity::reconcile_deployment_capacity(
+        &pool,
+        DeploymentCapacityConfiguration {
+            epoch: 1,
+            accounts: 8,
+            muc_rooms: 8,
+            muc_rooms_per_owner: 4,
+            live_sessions: 1,
+            sessions_per_account: 1,
+            resumable_sessions: 8,
+        },
+    )
+    .await
+    .unwrap();
+
+    // One process owns the sessions as long as its connection lives.
+    let mut owner = pool.acquire().await.unwrap();
+    assert!(abandoned_sessions::claim_session_ownership(&mut owner)
+        .await
+        .unwrap());
+    let mut second = pool.acquire().await.unwrap();
+    assert!(!abandoned_sessions::claim_session_ownership(&mut second)
+        .await
+        .unwrap());
+    owner.close().await.unwrap();
+    assert!(abandoned_sessions::claim_session_ownership(&mut second)
+        .await
+        .unwrap());
+    second.close().await.unwrap();
+
+    let user_id = Uuid::new_v4();
+    let username = format!("smcrash{}", user_id.simple());
+    sqlx::query(
+        "INSERT INTO users(id,username,password_hash,auth_generation) VALUES($1,$2,'test',0)",
+    )
+    .bind(user_id)
+    .bind(&username)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let full_jid = format!("{username}@example.test/device");
+    let peer_ip = IpAddr::from_str("127.0.0.1").unwrap();
+    let snapshot = SmSessionSnapshot {
+        inbound_h: 0,
+        outbound_h: 0,
+        acked_h: 0,
+        available: true,
+        carbons: false,
+        priority: 0,
+        blocklist_requested: false,
+        roster_requested: false,
+        roster_version: None,
+        active_privacy_list: None,
+        privacy_requested: false,
+        peer_ip,
+        user_agent_id: None,
+        joined_rooms: Vec::new(),
+        directed_presence: Vec::new(),
+        last_presence: None,
+        unacked: Vec::new(),
+    };
+    let token_hash = [0x47; 32];
+    let entropy = northstar_session_core::SessionEntropy::default();
+    northstar_workflows::sm::create_sm_session(
+        &pool,
+        &entropy,
+        &token_hash,
+        user_id,
+        0,
+        &full_jid,
+        "device",
+        "example.test",
+        Uuid::new_v4(),
+        &snapshot,
+        300,
+        120,
+    )
+    .await
+    .unwrap();
+    let schema: String = sqlx::query_scalar("SELECT current_schema()")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let sm = SmService::new(
+        northstar_workflows::sm_repository::PostgresSmRepository::new(
+            pool.clone(),
+            Arc::new(zeroize::Zeroizing::new(vec![0x57; 32])),
+        ),
+        schema,
+    )
+    .unwrap();
+    let resume = async || {
+        northstar_workflows::sm::claim_sm_session_status(
+            &pool,
+            &entropy,
+            &token_hash,
+            user_id,
+            peer_ip,
+            None,
+            northstar_workflows::sm::SmIpPolicy::Exact,
+            false,
+            30,
+        )
+        .await
+        .unwrap()
+    };
+    let new_connection = Uuid::new_v4();
+    let bind = async || {
+        sm.reserve_binding(
+            new_connection,
+            user_id,
+            AuthGeneration::new(0),
+            &full_jid,
+            120,
+        )
+        .await
+        .unwrap()
+    };
+    assert!(matches!(resume().await, SmClaimStatus::Pending(_)));
+    assert_eq!(bind().await, BindingReservationOutcome::Conflict);
+
+    assert_eq!(
+        abandoned_sessions::end_abandoned_sessions(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+    let SmClaimStatus::Claimed(claim) = resume().await else {
+        panic!("the stream of a stopped process must be resumable at once");
+    };
+    assert_eq!(claim.full_jid, full_jid);
+    sm.release_claim(claim.session_id, claim.claim_token)
+        .await
+        .unwrap();
+    assert_eq!(bind().await, BindingReservationOutcome::Reserved);
+    assert!(sm.release_live_session(new_connection).await.unwrap());
+    pool.close().await;
+}

@@ -194,6 +194,23 @@ fn extension_runtime() -> northstar_xep_catalog::ExtensionRuntime {
 }
 
 #[test]
+fn only_an_error_about_the_recipient_ends_an_occupancy() {
+    let gone = |kind: &str, condition: &str| {
+        let raw = format!(
+            "<message xmlns='jabber:client' type='{kind}' from='ann@remote.test/phone' to='tea@conference.example.test/bob'><error type='cancel'><{condition} xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>"
+        );
+        let document = roxmltree::Document::parse(&raw).unwrap();
+        FederatedMessageRequest::from_node(document.root_element(), &raw, Ok(())).recipient_is_gone
+    };
+    assert!(gone("error", "service-unavailable"));
+    assert!(gone("error", "item-not-found"));
+    assert!(gone("error", "remote-server-not-found"));
+    assert!(!gone("error", "not-acceptable"));
+    assert!(!gone("error", "policy-violation"));
+    assert!(!gone("groupchat", "service-unavailable"));
+}
+
+#[test]
 fn federated_mediated_invites_preserve_original_carbon_eligibility() {
     let invite = "<message from='alice@remote.test/Phone' to='room@conference.example.test'><x xmlns='http://jabber.org/protocol/muc#user'><invite to='bob@example.test'/></x></message>";
     let document = roxmltree::Document::parse(invite).unwrap();

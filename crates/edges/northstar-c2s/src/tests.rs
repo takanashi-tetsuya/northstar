@@ -527,6 +527,13 @@ enum NativeAck {
     Pending,
 }
 
+/// A client under stream management: it owes an answer for every recorded stanza until `<a/>`.
+struct RecordingManagement {
+    window: usize,
+    unacked: usize,
+    requested_at: Option<northstar_stream::transport_clock::Instant>,
+}
+
 struct RecordingSession {
     trace: Arc<NativeTrace>,
     signals: SessionTerminationSignals,
@@ -539,6 +546,7 @@ struct RecordingSession {
     panic_finalize: bool,
     /// The reply a `<checkpoint-timeout/>` frame stashes before it fails.
     checkpoint_reply: Option<Action>,
+    management: Option<RecordingManagement>,
     _outbound: Option<OutboundSender>,
 }
 
@@ -560,6 +568,7 @@ impl RecordingSession {
             finalize_release,
             panic_finalize: false,
             checkpoint_reply: None,
+            management: None,
             _outbound: None,
         }
     }
@@ -597,6 +606,9 @@ impl DirectWritePort for RecordingSession {
         if self.pending_record {
             let _drop = RecordDrop(self.trace.clone());
             std::future::pending::<()>().await;
+        }
+        if let Some(management) = &mut self.management {
+            management.unacked += 1;
         }
         Ok(false)
     }
@@ -643,7 +655,7 @@ impl StreamSession for RecordingSession {
         true
     }
     fn is_authenticated(&self) -> bool {
-        false
+        self.management.is_some()
     }
     fn sasl2_in_progress(&self) -> bool {
         false
@@ -687,6 +699,12 @@ impl StreamSession for RecordingSession {
                 Err(FrameFailure::CheckpointTimedOut)
             }
             "<exit/>" => Ok(Action::Close),
+            "<a/>" => {
+                let management = self.management.as_mut().unwrap();
+                management.unacked = 0;
+                management.requested_at = None;
+                Ok(Action::None)
+            }
             _ => Ok(Action::None),
         }
     }
@@ -731,6 +749,26 @@ impl StreamSession for RecordingSession {
     }
     fn has_sm_session(&self) -> bool {
         false
+    }
+    fn take_sm_ack_request(&mut self, now: Instant) -> Option<&'static str> {
+        let management = self.management.as_mut()?;
+        if management.unacked == 0 || management.requested_at.is_some() {
+            return None;
+        }
+        management.requested_at = Some(now);
+        Some("<r xmlns='urn:xmpp:sm:3'/>")
+    }
+    fn sm_ack_requested_at(&self) -> Option<Instant> {
+        self.management.as_ref()?.requested_at
+    }
+    fn sm_window_open(&self) -> bool {
+        self.management
+            .as_ref()
+            .is_none_or(|management| management.unacked < management.window)
+    }
+    fn liveness_probe(&mut self, now: Instant) -> Option<String> {
+        self.management.as_mut()?.requested_at = Some(now);
+        Some("<r xmlns='urn:xmpp:sm:3'/>".to_owned())
     }
     async fn checkpoint_sm(&mut self) -> Result<()> {
         panic!("no SM session was installed");
@@ -2140,6 +2178,7 @@ async fn native_entries_finalize_once_and_starttls_keeps_the_original_session() 
     }
 }
 
+mod liveness;
 mod revocation;
 
 /// C11-05: a frame whose budget expires during its counted stanza's SM

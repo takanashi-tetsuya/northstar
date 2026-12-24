@@ -210,6 +210,8 @@ pub fn suppressed_local_presence_transition() -> LocalPresenceTransition {
         actor_change: None,
         target_change: None,
         pending_created_at_micros: None,
+        withdraw_actor: false,
+        withdraw_target: false,
     }
 }
 
@@ -303,5 +305,7 @@ pub async fn transition_local_presence_subscription_in_transaction<E: RosterTran
         actor_change,
         target_change,
         pending_created_at_micros,
+        withdraw_actor: decision.withdraw_actor,
+        withdraw_target: decision.withdraw_target,
     })
 }

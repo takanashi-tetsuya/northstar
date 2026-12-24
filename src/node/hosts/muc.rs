@@ -250,14 +250,14 @@ impl MucHost for ServerNode {
         self.cluster.federated_muc_leave_room(room_jid).await
     }
 
-    fn federated_muc_occupants_for_closed_connection(
+    fn federated_muc_occupants_of(
         &self,
         authenticated_domain: &str,
-        connection_id: uuid::Uuid,
+        connection_id: Option<uuid::Uuid>,
     ) -> Vec<MucOccupant> {
         self.room
             .muc_occupants
-            .federated_muc_occupants_for_closed_connection(authenticated_domain, connection_id)
+            .federated_muc_occupants_of(authenticated_domain, connection_id)
     }
 
     fn federated_muc_owner_node_id(&self) -> &str {

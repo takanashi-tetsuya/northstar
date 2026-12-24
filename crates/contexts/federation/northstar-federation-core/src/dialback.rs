@@ -7,6 +7,7 @@ use crate::{
 use anyhow::{Context, Result};
 use northstar_xml_builder::XmlElement;
 use roxmltree::Document;
+use std::borrow::Cow;
 use std::time::Duration;
 
 pub fn stream_limits_feature() -> String {
@@ -288,6 +289,28 @@ pub fn parse_verify_response(
     parse_dialback_response(raw, "verify", expected_from, expected_to, Some(expected_id))
 }
 
+/// Declares the `db` prefix on a dialback element whose stream header declared
+/// it. Most servers declare it once on `<stream:stream>`, and frames are
+/// parsed one by one. An explicit declaration remains untouched.
+pub fn restore_inherited_namespace(raw: &str) -> Cow<'_, str> {
+    let trimmed = raw.trim_start();
+    let Some(name) = ["result", "verify"]
+        .into_iter()
+        .find(|name| trimmed.starts_with(&format!("<db:{name}")))
+    else {
+        return Cow::Borrowed(raw);
+    };
+    let opening_end = trimmed.find('>').unwrap_or(trimmed.len());
+    if trimmed[..opening_end].contains("xmlns:db=") {
+        return Cow::Borrowed(raw);
+    }
+    Cow::Owned(raw.replacen(
+        &format!("<db:{name}"),
+        &format!("<db:{name} xmlns:db='{DIALBACK_NS}'"),
+        1,
+    ))
+}
+
 fn parse_dialback_response(
     raw: &str,
     expected_name: &str,
@@ -295,7 +318,8 @@ fn parse_dialback_response(
     expected_to: &str,
     expected_id: Option<&str>,
 ) -> Result<DialbackOutcome> {
-    let document = Document::parse(raw).context("invalid authoritative dialback response")?;
+    let complete = restore_inherited_namespace(raw);
+    let document = Document::parse(&complete).context("invalid authoritative dialback response")?;
     let root = document.root_element();
     if root.tag_name().name() != expected_name
         || root.tag_name().namespace() != Some(DIALBACK_NS)
@@ -555,6 +579,38 @@ mod tests {
             "casesensitive-id"
         )
         .is_err());
+    }
+
+    #[test]
+    fn responses_inherit_the_prefix_that_the_stream_header_declared() {
+        // Prosody and ejabberd declare `db` on `<stream:stream>` only, and
+        // Prosody repeats the key in its answer.
+        assert_eq!(
+            parse_verify_response(
+                "<db:verify id='1' from='remote.test' type='valid' to='local.test'>00ff</db:verify>",
+                "remote.test",
+                "local.test",
+                "1"
+            )
+            .unwrap(),
+            DialbackOutcome::Valid
+        );
+        assert_eq!(
+            parse_result_response(
+                "<db:result from='remote.test' to='local.test' type='invalid'/>",
+                "remote.test",
+                "local.test"
+            )
+            .unwrap(),
+            DialbackOutcome::Invalid
+        );
+        let other =
+            "<db:result xmlns:db='urn:wrong' from='remote.test' to='local.test' type='valid'/>";
+        assert!(matches!(
+            restore_inherited_namespace(other),
+            Cow::Borrowed(_)
+        ));
+        assert!(parse_result_response(other, "remote.test", "local.test").is_err());
     }
 
     #[test]

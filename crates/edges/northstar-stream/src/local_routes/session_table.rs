@@ -484,6 +484,21 @@ impl LocalSessionTable {
         Some(session.route_incarnation.subscribe())
     }
 
+    /// Ends the live route of `key`, because its own account connects again
+    /// with the same resource, and returns the signal of its removal.
+    pub fn replace_bound_route(
+        &self,
+        key: &str,
+        user_id: uuid::Uuid,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
+        let session = self.0.get(key)?;
+        if session.user_id != user_id {
+            return None;
+        }
+        session.terminate(crate::transport::TerminationReason::Replaced);
+        Some(session.route_incarnation.subscribe())
+    }
+
     pub fn sm_presence_epoch(&self, key: &str) -> Option<SmPresenceEpoch> {
         self.0.get(key).map(|session| SmPresenceEpoch {
             gate: Arc::clone(&session.mix_presence_gate),

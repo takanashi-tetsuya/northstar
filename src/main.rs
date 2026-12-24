@@ -373,6 +373,13 @@ async fn run() -> Result<()> {
         runtime::subservers::claim_maintenance_on_connection(&mut runtime_control_connection)
             .await?;
     }
+    // Without a cluster this process owns every client session, unless an
+    // earlier process is still closing its own.
+    let owns_all_sessions = config.redis_url.is_none()
+        && northstar_session_postgres::abandoned_sessions::claim_session_ownership(
+            &mut runtime_control_connection,
+        )
+        .await?;
     startup_phase.complete();
     let startup_phase =
         northstar_telemetry::logging::StartupPhase::begin("primary_pool_and_role_attestation");
@@ -405,6 +412,11 @@ async fn run() -> Result<()> {
         .await
         .context("database schema verification failed")?;
     startup_phase.complete();
+    let ended_occupants = if owns_all_sessions {
+        runtime::predecessor::end_abandoned_work(&pool, &config.domain).await?
+    } else {
+        runtime::predecessor::EndedOccupants::default()
+    };
     // Startup reconciliation owns a PostgreSQL advisory lock with its own
     // transaction-local 30-second bound. Do not wrap that authoritative
     // serialization in the much shorter runtime lease-I/O budget: a peer may
@@ -472,6 +484,7 @@ async fn run() -> Result<()> {
 
     let worker_registry = Arc::clone(state.worker_registry());
     state.start_workers(&cancel, process_role);
+    ended_occupants.notify(&state).await;
 
     // Listener ownership belongs to this process before any service task is
     // spawned. Test fixtures can therefore use `127.0.0.1:0` and consume a

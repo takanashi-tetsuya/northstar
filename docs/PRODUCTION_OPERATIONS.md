@@ -285,7 +285,8 @@ session design, not a latency or production-capacity guarantee.
 The default free bursts are: registration 1/IP, failed SASL/REST logins 5 for
 each pair of address and account (see
 [login limits](#login-limits-and-the-login-log)), password or account change
-3/account, and messages 60/account/window. Reports
+3/account, and messages 240/account/window. Typing notifications, reactions
+and read markers count as messages. Reports
 and appeals require PoW immediately; appeal work has the stricter base and a
 minimum 15-second wait. Authenticated shared-IP message/login activity is a
 20:1 high-volume signal and cannot inherit account penalties or invalidate a
@@ -307,8 +308,8 @@ guarantee. Benchmark the browser solver on representative mid-range phones,
 then choose `POW_BASE_WORK_FACTOR`/`POW_MAX_WORK_FACTOR` without raising the
 advertised target. Thermal throttling, browser engines and hardware vary. The
 fixed maximum work factor is the actual enforced ceiling. Standards-only XMPP
-clients use the 60-message burst and receive retryable `wait/resource-constraint`
-after it. The PoW challenge is a Northstar-specific extension.
+clients use the 240-message burst and receive retryable `wait/resource-constraint`
+after it, without a penalty: they can go on as the window moves. The PoW challenge is a Northstar-specific extension.
 
 PoW intent v2 is the production default. It commits every capable challenge to
 the method/XMPP action, canonical path and SHA-256 of the pow-less mutation
@@ -792,6 +793,14 @@ that write but before database completion can still deliver it again to an
 arbitrary peer. This is deliberately at-least-once, not exactly-once. Make
 downstream processing idempotent and monitor expiry/permanent-failure metrics;
 no server-side ID proves that an unacknowledged peer processed a write.
+
+Failed attempts are repeated after a growing pause of up to
+`S2S_OUTBOX_RETRY_MAX_SECONDS`. When the remote domain authenticates a
+connection to this server meanwhile, its oldest row is tried at once. Members of
+a room that belong to another server keep their place while no connection to that
+server exists. They lose it when a row for that domain failed nine times, about
+15 minutes with the defaults, and are told with status 333 when their server can
+be reached again.
 
 ### DNSSEC and DANE
 
@@ -1962,6 +1971,19 @@ whole roster once. Nodes can be upgraded one by one.
 [Migration `0255`](../migrations/0255_admin_password_reset.sql) adds the
 password reset by an administrator; reconcile exact grants right after it.
 Older nodes do not use it, so nodes can be upgraded one by one.
+
+[Migration `0256`](../migrations/0256_own_password_change.sql) lets an XMPP
+client change the password of its own account again; reconcile exact grants
+right after it. Nodes can be upgraded one by one.
+
+[Migration `0257`](../migrations/0257_abandoned_session_leases.sql) lets a
+server without a cluster end the sessions that a crashed or killed process
+left behind; reconcile exact grants right after it. Clients can then resume
+or log in again as soon as the server is back, members of its rooms from
+other servers are told to join again, and stanzas that the ended process had
+claimed for other servers are sent at once. With a cluster the sessions of a failed
+node still end with their lease, after `CAPACITY_SESSION_LEASE_SECONDS`, and
+its room members from other servers after 90 seconds without a notice.
 
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement

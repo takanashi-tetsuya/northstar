@@ -1539,7 +1539,7 @@ def run() -> None:
     shutdown_sm_element = protocol_element(shutdown_sm)
     fixture.check(
         shutdown_sm_element.tag == f"{{{SM_NAMESPACE}}}enabled"
-        and shutdown_sm_element.get("resume") in {"false", "0"}
+        and shutdown_sm_element.get("resume") in {None, "false", "0"}
         and shutdown_sm_element.get("id") is None,
         "shutdown fixture did not enable non-resumable stream management",
     )

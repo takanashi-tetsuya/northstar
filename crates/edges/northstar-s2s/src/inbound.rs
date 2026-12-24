@@ -23,7 +23,6 @@ use northstar_xml_builder::stream::stream_id;
 use northstar_xml_builder::XmlElement;
 use northstar_xmpp_types::jid::{prepare_domainpart, CanonicalJid};
 use roxmltree::Document;
-use std::borrow::Cow;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -43,10 +42,12 @@ pub use self::dispatch::{
     route_inbound_component, route_inbound_for_connection, route_outbox_bounce,
 };
 use self::iq::route_inbound_iq;
+use self::negotiation::{
+    answer_authenticated_verify, inbound_connection, inbound_xmpps_connection,
+};
 pub use self::negotiation::{
     authenticated_s2s_sender, hosted_s2s_domain, locally_hosted_identity_domain, same_s2s_domain,
 };
-use self::negotiation::{inbound_connection, inbound_xmpps_connection};
 use self::session::drive_authenticated_inbound;
 pub use self::session::{reply_within_peer_limit, serve, serve_s2s_tls};
 
@@ -59,8 +60,8 @@ use self::dispatch::{
 use self::iq::{bare_account_iq_may_route_to_service_resource, is_xep0357_notification_publish};
 #[cfg(test)]
 use self::negotiation::{
-    is_certificate_downgrade, parse_bidi_request, restore_inherited_dialback_namespace,
-    valid_external_auth_shape, valid_starttls_request, BidiRequest,
+    authenticated_verify_request, parse_bidi_request, valid_external_auth_shape,
+    valid_starttls_request, BidiRequest,
 };
 #[cfg(test)]
 use self::session::{initial_bidi_route_admissible, wait_for_federation_shutdown};

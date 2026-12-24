@@ -486,11 +486,10 @@ pub struct TlsMaterial {
 }
 
 impl TlsMaterial {
-    fn revocation_decision_with_role(
+    fn revocation_decision_with(
         crls: &crate::crl::CrlSet,
         roots: &RootCertStore,
         session: &CertificateSessionEntry,
-        server_role: bool,
     ) -> LiveRevocationDecision {
         let Some(end_entity) = session.peer_chain.first() else {
             return LiveRevocationDecision::Inconclusive;
@@ -498,11 +497,19 @@ impl TlsMaterial {
         let intermediates = &session.peer_chain[1..];
         let algorithms = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider()
             .signature_verification_algorithms;
-        let recheck = |time| {
-            if server_role {
-                crls.recheck_server_chain(end_entity, intermediates, roots, time, algorithms.all)
-            } else {
+        let recheck = |time| match session.kind {
+            CertificateSessionKind::C2s => {
                 crls.recheck_client_chain(end_entity, intermediates, roots, time, algorithms.all)
+            }
+            CertificateSessionKind::InboundS2s => crls.recheck_federation_initiator_chain(
+                end_entity,
+                intermediates,
+                roots,
+                time,
+                algorithms.all,
+            ),
+            CertificateSessionKind::OutboundS2s => {
+                crls.recheck_server_chain(end_entity, intermediates, roots, time, algorithms.all)
             }
         };
         let now = UnixTime::now();
@@ -536,28 +543,16 @@ impl TlsMaterial {
                 else {
                     return LiveRevocationDecision::NotApplicable;
                 };
-                Self::revocation_decision_with_role(crls.as_ref(), roots.as_ref(), session, false)
+                Self::revocation_decision_with(crls.as_ref(), roots.as_ref(), session)
             }
-            CertificateSessionKind::InboundS2s => {
+            CertificateSessionKind::InboundS2s | CertificateSessionKind::OutboundS2s => {
                 let Some(crls) = &self.federation_crls else {
                     return LiveRevocationDecision::NotApplicable;
                 };
-                Self::revocation_decision_with_role(
+                Self::revocation_decision_with(
                     crls.as_ref(),
                     self.federation_roots.as_ref(),
                     session,
-                    false,
-                )
-            }
-            CertificateSessionKind::OutboundS2s => {
-                let Some(crls) = &self.federation_crls else {
-                    return LiveRevocationDecision::NotApplicable;
-                };
-                Self::revocation_decision_with_role(
-                    crls.as_ref(),
-                    self.federation_roots.as_ref(),
-                    session,
-                    true,
                 )
             }
         }

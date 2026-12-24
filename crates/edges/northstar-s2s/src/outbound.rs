@@ -19,8 +19,8 @@ use self::transport::{
 #[cfg(test)]
 use self::transport::{
     happy_eyeballs_delay, happy_eyeballs_endpoint_order, race_happy_eyeballs,
-    sasl_external_advertised, stream_feature_advertised, valid_empty_negotiation_element,
-    validate_stream_identity,
+    sasl_external_advertised, sasl_failure, stream_feature_advertised,
+    valid_empty_negotiation_element, validate_stream_identity,
 };
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -28,6 +28,9 @@ const IO_TIMEOUT: Duration = Duration::from_secs(15);
 const VOLATILE_DELIVERY_TIMEOUT: Duration = Duration::from_secs(16);
 // One shared budget for all recovery observations and conditional writes.
 const AUTHENTICATED_ROUTE_RECOVERY_DEADLINE: Duration = Duration::from_secs(5);
+/// A stanza that failed this often has waited about 15 minutes with the
+/// default backoff. Rooms then stop counting on the occupants of that server.
+const UNREACHABLE_PEER_ATTEMPTS: i32 = 9;
 const HAPPY_EYEBALLS_DELAY: Duration = Duration::from_millis(250);
 const HAPPY_EYEBALLS_MAX_IN_FLIGHT: usize = 4;
 
@@ -517,6 +520,15 @@ async fn fail_envelope_with<H: S2sHost>(
         }
         Ok(OutboxFailureDisposition::RetryScheduled) => {
             effects.telemetry().retry();
+            if envelope.attempt_count >= UNREACHABLE_PEER_ATTEMPTS {
+                if let Err(error) = state
+                    .federated_peer_unreachable(&envelope.target_domain)
+                    .await
+                {
+                    tracing::warn!(peer_domain = %envelope.target_domain, ?error,
+                        "failed to remove the room occupants of an unreachable server");
+                }
+            }
         }
         Ok(OutboxFailureDisposition::LeaseLost) => {
             effects.telemetry().lease_lost();
@@ -643,6 +655,36 @@ async fn recover_authenticated_route_heads<R: S2sOutboxDispatchRepository>(
         recovered += usize::from(changed);
     }
     Ok(recovered)
+}
+
+/// A peer that has just authenticated to this server can be reached again.
+/// After an outage its oldest waiting stanza may be minutes away from the next
+/// attempt, and an answer to the peer queues behind it. Bring that attempt
+/// forward, whichever local domain the stanza comes from and whether or not
+/// the peer's stream carries stanzas both ways. One stream brings one attempt
+/// forward; the dispatcher still decides everything else.
+pub(crate) async fn retry_after_peer_returned<R: S2sOutboxDispatchRepository>(
+    service: &S2sOutboxDispatchService<R>,
+    registry: &S2sConnectionRegistry,
+    remote_domain: &str,
+) -> Result<bool> {
+    let retry = async {
+        match service.route_head(remote_domain).await? {
+            Some(head) if !head.claim_in_flight && !head.retry_due => {
+                service
+                    .wake_route_head(head.id, remote_domain, head.attempt_count)
+                    .await
+            }
+            _ => Ok(false),
+        }
+    };
+    let changed = tokio::time::timeout(AUTHENTICATED_ROUTE_RECOVERY_DEADLINE, retry)
+        .await
+        .context("observing the waiting stanzas of a returned peer took too long")??;
+    if changed {
+        registry.notify_outbox_progress();
+    }
+    Ok(changed)
 }
 
 /// Expire, recover and claim due outbox rows, handing each claimed row to its route.

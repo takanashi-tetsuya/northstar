@@ -55,7 +55,7 @@ pub async fn upload_put<R: HttpRepositories>(
     let _operation_timer = state.operation_timer();
     let client_ip =
         crate::client_ip_with_trusted_proxies(peer.ip(), &headers, state.trusted_proxies());
-    let _request_permit = state.acquire_request(client_ip).ok_or_else(|| {
+    let _request_permit = state.wait_for_request(client_ip).await.ok_or_else(|| {
         AppError::RateLimited(serde_json::json!({
             "message":"too many concurrent upload requests",
             "retry_after_seconds":1
@@ -532,6 +532,17 @@ fn upload_in_progress(retry_after_seconds: u64) -> Result<Response, AppError> {
         .map_err(|error| AppError::Internal(error.into()))
 }
 
+/// The same file under the address that ends with its name. The name is for the
+/// reader of the address; only the ID selects the file.
+pub async fn upload_get_named<R: HttpRepositories>(
+    state: State<UploadHttpReadContext<R>>,
+    peer: ConnectInfo<SocketAddr>,
+    crate::ApiPath((id, _name)): crate::ApiPath<(Uuid, String)>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    upload_get(state, peer, crate::ApiPath(id), headers).await
+}
+
 pub async fn upload_get<R: HttpRepositories>(
     State(state): State<UploadHttpReadContext<R>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -541,7 +552,7 @@ pub async fn upload_get<R: HttpRepositories>(
     let _operation_timer = state.operation_timer();
     let client_ip =
         super::client_ip_with_trusted_proxies(peer.ip(), &headers, state.trusted_proxies());
-    let download_guard = state.acquire_download(client_ip).ok_or_else(|| {
+    let download_guard = state.wait_for_download(client_ip).await.ok_or_else(|| {
         AppError::RateLimited(serde_json::json!({
             "message":"too many concurrent upload downloads",
             "retry_after_seconds":1

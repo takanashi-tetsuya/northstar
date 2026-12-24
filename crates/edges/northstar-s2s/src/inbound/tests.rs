@@ -259,13 +259,6 @@ async fn disabled_federation_task_waits_for_cancel() {
 }
 
 #[test]
-fn authoritative_dialback_callbacks_are_not_misclassified_as_downgrades() {
-    assert!(is_certificate_downgrade("result", true));
-    assert!(!is_certificate_downgrade("verify", true));
-    assert!(!is_certificate_downgrade("result", false));
-}
-
-#[test]
 fn s2s_sender_authentication_uses_idna_and_rejects_malformed_jids() {
     assert!(authenticated_s2s_sender(
         "Alice@B\u{fc}cher.Example/Phone",
@@ -370,6 +363,31 @@ fn bidi_request_requires_the_negotiation_namespace() {
 }
 
 #[test]
+fn an_authenticated_peer_may_ask_about_the_key_of_its_own_stream_pair() {
+    let ask = |raw| authenticated_verify_request(raw, "remote.test", "local.test");
+    let expected = Some(("s1".to_owned(), "abc".to_owned()));
+    assert_eq!(
+        ask("<db:verify from='remote.test' to='local.test' id='s1'>abc</db:verify>"),
+        expected,
+        "the prefix may come from the stream header"
+    );
+    assert_eq!(
+        ask("<verify xmlns='jabber:server:dialback' from='remote.test' to='local.test' id='s1'>abc</verify>"),
+        expected
+    );
+    for refused in [
+        "<db:verify from='other.test' to='local.test' id='s1'>abc</db:verify>",
+        "<db:verify from='remote.test' to='other.test' id='s1'>abc</db:verify>",
+        "<db:verify from='remote.test' id='s1'>abc</db:verify>",
+        "<db:verify type='valid' from='remote.test' to='local.test' id='s1'/>",
+        "<db:result from='remote.test' to='local.test'>abc</db:result>",
+        "<message xmlns='jabber:server' from='a@remote.test' to='b@local.test'/>",
+    ] {
+        assert_eq!(ask(refused), None, "{refused}");
+    }
+}
+
+#[test]
 fn starttls_requires_the_exact_empty_negotiation_element() {
     assert!(valid_starttls_request(
         "<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>"
@@ -382,30 +400,6 @@ fn starttls_requires_the_exact_empty_negotiation_element() {
     ] {
         assert!(!valid_starttls_request(invalid), "accepted {invalid}");
     }
-}
-
-#[test]
-fn dialback_frames_inherit_only_the_stream_declared_prefix() {
-    let inherited = restore_inherited_dialback_namespace(
-        "<db:result from='remote.test' to='local.test'>00</db:result>",
-    );
-    let document = Document::parse(&inherited).unwrap();
-    assert_eq!(
-        document.root_element().tag_name().namespace(),
-        Some(DIALBACK_NS)
-    );
-
-    let conflicting =
-        "<db:result xmlns:db='urn:wrong' from='remote.test' to='local.test'>00</db:result>";
-    assert!(matches!(
-        restore_inherited_dialback_namespace(conflicting),
-        Cow::Borrowed(_)
-    ));
-    let document = Document::parse(conflicting).unwrap();
-    assert_ne!(
-        document.root_element().tag_name().namespace(),
-        Some(DIALBACK_NS)
-    );
 }
 
 #[test]

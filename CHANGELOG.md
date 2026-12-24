@@ -88,6 +88,106 @@ operators. This list contains all of them.
   0254). The first roster change after a resumption used to close the
   connection, which could lose the request that caused it, such as accepting
   a contact.
+- Federation with other server software: accept the certificates that public
+  authorities issue today, which name server authentication alone. Northstar
+  asked other servers for a certificate for client authentication, so
+  certificate login never succeeded with a public certificate.
+- Federation: understand Dialback answers that use the prefix declared on the
+  stream header, as Prosody and ejabberd send them. Dialback with them always
+  failed. Continue with Dialback when the other server refuses certificate
+  login, as ejabberd 24.12 does with such certificates, let another server
+  choose Dialback although its certificate is valid, and answer its Dialback
+  questions on a stream that it has authenticated.
+- Federation: try an unreachable server again at least every five minutes
+  instead of every hour. Messages waited up to an hour after it came back.
+- Ask applications for acknowledgements (XEP-0198 `<r/>`). Many acknowledge
+  only when asked: their messages stayed unacknowledged, were delivered again
+  after a reconnection, and the server closed the connection after 512 of
+  them. `SM_MAX_UNACKED_STANZAS` is now 2048.
+- Probe a quiet connection after half of `C2S_IDLE_TIMEOUT_SECONDS` and close it
+  only when there is no answer. Applications that send nothing while nobody
+  types lost their connection every five minutes.
+- Allow 240 messages a minute for each account instead of 60, and add no
+  penalty when an application without the proof of work reaches the limit.
+  Typing notifications and read markers count as well, so a lively conversation
+  in an ordinary application ran into the limit, and every further typing
+  notification prolonged the refusal, up to hours.
+- Deliver receipts and read markers to a person who is offline. The sender got
+  an error for each, and the ticks stayed missing.
+- Send the current presence when a contact on another server is accepted. It
+  used to arrive with the next change of the status.
+- Show a person as offline when they withdraw the permission or remove the
+  contact, on the same server and on others. They kept appearing online.
+- Change the password from an XMPP application when the server uses separate
+  database logins, as the Compose deployment does (migration 0256). It was
+  refused with an internal error.
+- Send the result of a password change or an account removal before the
+  connection ends. With XEP-0198 the application only saw a lost connection.
+- Do not tell strangers which names have an account: about half of the unknown
+  names were answered with an SCRAM iteration count that no account has.
+- Let applications with ordinary SASL resume a session after a short
+  interruption, and any application after a change of network. The defaults of
+  `SM_REQUIRE_SAME_DEVICE` and `SM_IP_BINDING` are now `false` and `none`. An
+  application that names its device in SASL2 can still resume only sessions of
+  that device.
+- Let applications built on libstrophe, such as Profanity, sign in. They ended
+  the connection because `<enabled/>` said `resume='false'`.
+- Put the file name at the end of a download address. Applications recognise
+  pictures and name files by it, and an encrypted file has nothing else to go
+  by.
+- Let users back in at once after the server stopped without closing its
+  sessions (a crash, a killed process or a power failure). For up to two
+  minutes the server treated the old sessions as live: it did not answer a
+  resumption and refused a login with the same resource. A single server now
+  ends them when it starts (migration 0257).
+- Let a new connection take the place of an earlier one of the same account
+  and resource, which often belongs to a network that is gone. The server
+  refused the new one with a conflict until it noticed that the old one was
+  dead.
+- Let an application back into its rooms right after the server restarted or
+  the connection was lost. The occupant that its earlier connection left behind
+  refused every nickname as a conflict for up to 90 seconds, so applications
+  such as Gajim gave up and stayed outside.
+- Tell members from other servers when the server of a room restarted. They
+  lost their place without a word and their applications went on showing a
+  room that no longer sent them anything. They now get the notice that local
+  members already had (status 332) and can join again (migration 0257).
+- Keep members from other servers in a room when the connection between the
+  servers ends. Every member that had joined over that connection was removed
+  without being told, for example when its server restarted or, with Prosody,
+  after five quiet minutes. A member now leaves when it says so, when its
+  server answers that it is gone, or when its server could not be reached for
+  about 15 minutes, and it is told in the last case (status 333).
+- Believe another server that a contact went offline, over whichever connection
+  it says so. After a restart of that server the news was dropped, and the
+  contact stayed online on the screen. The server also no longer forgets which
+  events the contacts of another server want when a connection ends, so they
+  keep learning about new devices and avatars.
+- Send what waits for another server as soon as that server is back. The
+  oldest message could wait for up to five minutes more, and after a crash of
+  this server for up to two (migration 0257).
+- Name `urn:xmpp:extdisco:2` once in the features of the server, and only
+  while a TURN or STUN server is configured. With TURN it appeared twice, which
+  makes the capabilities of the server invalid (XEP-0115).
+- Accept several files at once. Every upload changes one shared row, and the
+  server refused an upload with a 409 or 503 when another one, of any account,
+  held that row. Applications do not repeat a refused upload, so files sent
+  together were lost. The server now waits for a moment, and requests above the
+  limit per address wait for their turn instead of failing. The cleanup worker
+  no longer occupies both connections of the storage pool for seconds after an
+  upload.
+- Send PEP events, such as a contact's new OMEMO device, to contacts on other
+  servers. Their server asks an account's application which events it wants, and
+  Northstar refused the question because a server is in nobody's contact list.
+- Finish room events that nobody can receive any more, or that their recipient
+  blocks, at once. The server tried each of them 16 times over hours, wrote a
+  warning every time and kept a failure record.
+- Offer uploads only on the upload service in service discovery. The server's
+  own address announced them as well, twice, and refused them, so an application
+  that asked there could not send files.
+- Build the Windows package again, and check it in CI.
+- `scripts/check-deployment.sh` reports image tags in `.env` that do not match
+  the version of the files.
 - Cluster: deliver a lost private message of a room also when the node of its
   recipient takes up the retry. That attempt was wasted before, and with bad
   luck every one until the message expired after 120 seconds.

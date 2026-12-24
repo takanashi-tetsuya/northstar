@@ -40,6 +40,9 @@ pub(super) async fn finish<H: FederatedMessageHost>(
     archive: &str,
     encrypted: bool,
 ) -> Result<Option<String>> {
+    // No device needs to wake up for a receipt or a read marker.
+    let push_now = state.message_service().direct_mode() == DirectPostCommitMode::Live
+        && !northstar_xml_builder::message_policy::is_signal_only_message(root);
     if !delivered && direct_delivery_mode == DirectDeliveryMode::VolatileExplicitNoStore {
         return Ok(inbound_message_error(
             root,
@@ -84,7 +87,7 @@ pub(super) async fn finish<H: FederatedMessageHost>(
         return Ok(None);
     }
     if durable_c2s_delivery.is_some() {
-        if state.message_service().direct_mode() == DirectPostCommitMode::Live {
+        if push_now {
             if let Err(error) = state.dispatch_push_notification(recipient.id).await {
                 state.record_s2s_post_accept_failure();
                 tracing::warn!(?error, %stable_id, recipient_id = %recipient.id, "durable inbound C2S message was accepted but push notification failed");
@@ -149,7 +152,7 @@ pub(super) async fn finish<H: FederatedMessageHost>(
         }
         if offline_outcome == OfflineAdmissionOutcome::QuotaExceeded {
             if history_committed {
-                if state.message_service().direct_mode() == DirectPostCommitMode::Live {
+                if push_now {
                     if let Err(error) = state.dispatch_push_notification(recipient.id).await {
                         state.record_s2s_post_accept_failure();
                         tracing::warn!(?error, %stable_id, recipient_id = %recipient.id, "MAM-backed inbound message was accepted but offline quota and push delivery both failed");
@@ -172,7 +175,7 @@ pub(super) async fn finish<H: FederatedMessageHost>(
             "s2s-offline",
         )
         .await;
-        if state.message_service().direct_mode() == DirectPostCommitMode::Live {
+        if push_now {
             if let Err(error) = state.dispatch_push_notification(recipient.id).await {
                 state.record_s2s_post_accept_failure();
                 tracing::warn!(?error, %stable_id, recipient_id = %recipient.id, "inbound offline message was accepted but push notification failed");

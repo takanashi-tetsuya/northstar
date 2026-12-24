@@ -10,9 +10,9 @@ use northstar_room_core::{
 };
 use northstar_room_postgres::{
     cluster_muc::{
-        associate_cluster_muc_sm_session, claim_cluster_muc_occupancy, kick_cluster_muc_occupancy,
-        transition_cluster_muc_occupancy, ClusterMucJoin, ClusterMucJoinOutcome,
-        ClusterMucOccupancy, ClusterMucOccupancyTarget, ClusterMucPrincipal,
+        associate_cluster_muc_sm_session, claim_cluster_muc_occupancy, end_abandoned_occupancies,
+        kick_cluster_muc_occupancy, transition_cluster_muc_occupancy, ClusterMucJoin,
+        ClusterMucJoinOutcome, ClusterMucOccupancy, ClusterMucOccupancyTarget, ClusterMucPrincipal,
         ClusterMucTransitionOutcome,
     },
     muc::{
@@ -709,5 +709,135 @@ async fn disabled_account_is_rejected_under_the_user_fence() {
         .unwrap();
     assert!(disabled);
     assert!(fixture.archived_stanzas().await.is_empty());
+    fixture.cleanup().await;
+}
+
+/// A server restart or a lost connection leaves the old occupancy behind for
+/// the rest of its lease. The same application must get back in at once, with
+/// its own nickname, and the others must see the earlier occupant leave.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn a_new_connection_of_the_same_full_jid_replaces_its_earlier_occupancy() {
+    let fixture = Fixture::new().await;
+    let (pool, room) = (&fixture.pool, &fixture.room);
+    let guest = join(pool, room, "guest", "guest", "remote.test", "node-a", None).await;
+    let states = async |occupant: &ClusterMucOccupancy| {
+        sqlx::query_scalar::<_, String>(
+            "SELECT state FROM cluster_muc_occupancies WHERE occupant_incarnation=$1",
+        )
+        .bind(occupant.occupant_incarnation)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    let departures = async |occupant: &ClusterMucOccupancy| {
+        sqlx::query_scalar::<_, String>(
+            "SELECT observer->>'full_jid'
+               FROM cluster_muc_operations operation,
+                    jsonb_array_elements(operation.audience_snapshot) observer
+              WHERE operation.operation_kind='leave'
+                AND operation.target_occupant_incarnation=$1",
+        )
+        .bind(occupant.occupant_incarnation)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    };
+
+    let user = Some(fixture.user);
+    let owner = join(pool, room, "alice", "alice", DOMAIN, "node-b", user).await;
+    assert_eq!(states(&fixture.owner).await, "revoked");
+    assert_eq!(states(&owner).await, "active");
+    assert_eq!(
+        departures(&fixture.owner).await,
+        *std::slice::from_ref(&guest.full_jid)
+    );
+
+    // The new connection may also bring another nickname.
+    let returned = join(
+        pool,
+        room,
+        "guest",
+        "visitor",
+        "remote.test",
+        "node-b",
+        None,
+    )
+    .await;
+    assert_eq!(states(&guest).await, "revoked");
+    assert_eq!(states(&returned).await, "active");
+    assert_eq!(
+        departures(&guest).await,
+        *std::slice::from_ref(&owner.full_jid)
+    );
+    fixture.cleanup().await;
+}
+
+/// A process that starts again owns none of the connections its predecessor
+/// had. Occupants of other servers are returned so that they can be told; an
+/// application that can resume its stream is still in the room.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn a_restarted_server_ends_the_occupancies_that_cannot_be_resumed() {
+    let fixture = Fixture::new().await;
+    let (pool, room) = (&fixture.pool, &fixture.room);
+    let guest = join(pool, room, "guest", "guest", "remote.test", "node-a", None).await;
+    let states = async |occupant: &ClusterMucOccupancy| {
+        sqlx::query_scalar::<_, String>(
+            "SELECT state FROM cluster_muc_occupancies WHERE occupant_incarnation=$1",
+        )
+        .bind(occupant.occupant_incarnation)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    assert!(associate_cluster_muc_sm_session(
+        pool,
+        &ClusterMucOccupancyTarget::from(&fixture.owner),
+        &fixture.owner.owner_node_id,
+        Uuid::new_v4(),
+    )
+    .await
+    .unwrap());
+
+    let ended = end_abandoned_occupancies(pool, DOMAIN).await.unwrap();
+    assert_eq!(ended.len(), 1);
+    assert_eq!(ended[0].full_jid, guest.full_jid);
+    assert_eq!(ended[0].nick, "guest");
+    assert_eq!(
+        ended[0].room_jid,
+        format!("{LOCALPART}@conference.{DOMAIN}")
+    );
+    assert_eq!(ended[0].federated_domain.as_deref(), Some("remote.test"));
+    assert_eq!(states(&guest).await, "expired");
+    assert_eq!(states(&fixture.owner).await, "active");
+    assert!(end_abandoned_occupancies(pool, DOMAIN)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Stanzas that the old process was sending are free again, so that the
+    // notice for this server does not wait behind them.
+    sqlx::query(
+        "INSERT INTO s2s_outbox(id,target_domain,stanza,dedupe_hash,expires_at)
+         VALUES(gen_random_uuid(),'remote.test','<message/>',sha256('1'),NOW()+INTERVAL '1 hour')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let count = async |query: &'static str| {
+        sqlx::query_scalar::<_, i64>(query)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    let claim = "SELECT count(*) FROM northstar_s2s_outbox_claim(10,150,'{}','{}')";
+    assert_eq!((count(claim).await, count(claim).await), (1, 0));
+    let release = "SELECT northstar_s2s_outbox_end_abandoned_claims()";
+    assert_eq!((count(release).await, count(claim).await), (1, 1));
+
+    // The remote application can join again at once.
+    let returned = join(pool, room, "guest", "guest", "remote.test", "node-b", None).await;
+    assert_eq!(states(&returned).await, "active");
     fixture.cleanup().await;
 }

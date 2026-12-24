@@ -350,6 +350,7 @@ async fn guarded_account_mutations_commit_denial_without_password_or_deletion_ef
                         user_id: user,
                         expected_auth_generation: 0,
                         password: "",
+                        stream_credential: "",
                     })
                     .await
                     .unwrap(),
@@ -469,22 +470,33 @@ async fn guarded_password_and_deletion_restore_proof_on_stale_generation_and_con
             .await
             .unwrap();
         let proof = solve_pow(&challenge);
+        let stream_credential =
+            crate::support::stream_credential(&pool, user, "guarded@example.test/r", 0).await;
         if label == "password rotation" {
-            let result = service
-                .change_password(PasswordChangeRequest {
-                    subject: label,
-                    actors: &actors,
-                    proof: Some(&proof),
-                    intent: &intent,
-                    user_id: user,
-                    expected_auth_generation: 1,
-                    password: "new guarded credential",
-                })
-                .await;
-            let Err(error) = result else {
-                panic!("stale password generation was accepted");
-            };
-            assert!(format!("{error:#}").contains("generation became stale"));
+            // A stale generation and a caller without a live stream of the
+            // account (migration 0256) roll back the proof with the change.
+            let forged = "0".repeat(64);
+            for (generation, credential, refusal) in [
+                (1, &stream_credential, "generation became stale"),
+                (0, &forged, "does not prove the account"),
+            ] {
+                let result = service
+                    .change_password(PasswordChangeRequest {
+                        subject: label,
+                        actors: &actors,
+                        proof: Some(&proof),
+                        intent: &intent,
+                        user_id: user,
+                        expected_auth_generation: generation,
+                        password: "new guarded credential",
+                        stream_credential: credential,
+                    })
+                    .await;
+                let Err(error) = result else {
+                    panic!("a refused password change was accepted: {refusal}");
+                };
+                assert!(format!("{error:#}").contains(refusal), "{error:#}");
+            }
         } else {
             assert!(matches!(
                 service
@@ -541,6 +553,7 @@ async fn guarded_password_and_deletion_restore_proof_on_stale_generation_and_con
                         user_id: user,
                         expected_auth_generation: 0,
                         password: "new guarded credential",
+                        stream_credential: &stream_credential,
                     })
                     .await
                     .unwrap(),

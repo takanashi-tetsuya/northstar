@@ -8,6 +8,12 @@ use northstar_xml_builder::XmlElement;
 use roxmltree::Node;
 use std::sync::{atomic::AtomicBool, atomic::AtomicU64, Arc};
 
+/// How long a login waits for its account's earlier connection with the same
+/// resource to save its state and go. It stays below the time limit of one
+/// request.
+const REPLACED_CONNECTION_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const REPLACED_CONNECTION_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceBindingFailure {
     UnexpectedRequest,
@@ -89,6 +95,22 @@ impl<H: SessionHost> ProtocolSession<H> {
         Ok(Ok(jid))
     }
 
+    async fn reserve_resource(
+        &mut self,
+        user: &northstar_auth_application::authentication::AuthenticatedAccount,
+        key: &str,
+    ) -> Result<BindingReservationOutcome> {
+        self.live_session_ownership
+            .attempt(self.host.sm_service().reserve_binding(
+                self.connection_id,
+                user.id,
+                user.auth_generation.into(),
+                key,
+                self.host.capacity_session_lease_seconds(),
+            ))
+            .await
+    }
+
     /// Bind a SASL2 resource using a bounded durable reservation followed by
     /// an exact finalization fence. PostgreSQL transactions never cross the
     /// Redis/in-memory route publication awaits, and the installed route stays
@@ -132,17 +154,24 @@ impl<H: SessionHost> ProtocolSession<H> {
         // per-account authority. A local in-memory precheck would disagree
         // across nodes during an epoch-fenced rolling limit change and would
         // count only this process's resources.
-        match self
-            .live_session_ownership
-            .attempt(self.host.sm_service().reserve_binding(
-                self.connection_id,
-                user.id,
-                user.auth_generation.into(),
-                &key,
-                self.host.capacity_session_lease_seconds(),
-            ))
-            .await?
-        {
+        let mut reservation = self.reserve_resource(user, &key).await?;
+        if reservation == BindingReservationOutcome::Conflict {
+            // The account's own earlier connection holds the resource, often
+            // one whose network is gone. The new connection takes its place
+            // (RFC 6120, 7.7.2.2) once the old one has saved its state.
+            if let Some(mut removed) = self.host.replace_bound_route(&key, user.id) {
+                let deadline = tokio::time::Instant::now() + REPLACED_CONNECTION_WAIT;
+                let _ = tokio::time::timeout_at(deadline, removed.wait_for(|gone| *gone)).await;
+                reservation = self.reserve_resource(user, &key).await?;
+                while reservation == BindingReservationOutcome::Conflict
+                    && tokio::time::Instant::now() < deadline
+                {
+                    tokio::time::sleep(REPLACED_CONNECTION_POLL).await;
+                    reservation = self.reserve_resource(user, &key).await?;
+                }
+            }
+        }
+        match reservation {
             BindingReservationOutcome::Reserved => {}
             BindingReservationOutcome::CredentialsExpired => {
                 return Ok(Err(ResourceBindingFailure::CredentialsExpired));

@@ -17,6 +17,15 @@ pub const fn resumability_allowed(
     requested_resume && (!require_same_device || has_device_id)
 }
 
+/// Whether the claimed session must belong to the claimant's device.
+///
+/// A login that names its device can only resume that device's session, also
+/// without the strict policy. A legacy login has nothing to compare: the
+/// secret resumption ID and the account's login stand alone.
+pub const fn must_match_device(require_same_device: bool, has_device_id: bool) -> bool {
+    require_same_device || has_device_id
+}
+
 /// Determines whether a resumed session is eligible for deferred offline message replay.
 ///
 /// A resumed stream keeps its RFC 6121 availability and priority.
@@ -39,6 +48,14 @@ mod tests {
         assert!(!resumability_allowed(true, true, false));
         assert!(!resumability_allowed(false, false, true));
         assert!(!resumability_allowed(false, true, true));
+    }
+
+    #[test]
+    fn a_named_device_always_has_to_match() {
+        assert!(must_match_device(true, true));
+        assert!(must_match_device(true, false));
+        assert!(must_match_device(false, true));
+        assert!(!must_match_device(false, false));
     }
 
     #[test]

@@ -131,6 +131,7 @@ impl<E: northstar_roster_postgres::RosterTransactionEffects> AccountRepository
             request.password,
             policy.scram_iterations,
             policy.scram_sha1_enabled,
+            request.stream_credential,
         )
         .await
         {

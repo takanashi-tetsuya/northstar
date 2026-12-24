@@ -320,6 +320,8 @@ fi
 mkdir -p "$cert_dir" "$upload_a" "$upload_b" "$runtime_dir/logs-a" "$runtime_dir/logs-b"
 fixture_certificates_restore federation "$cert_dir"
 if [[ "$fixture_certificates_reused" == false ]]; then
+  # Server A has a certificate as public authorities issue them, for
+  # serverAuth alone. Server B has one for both usages.
   openssl req -x509 -newkey rsa:3072 -nodes -days 1 -subj "/CN=Northstar Federation Test CA" \
     -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" \
@@ -328,7 +330,7 @@ if [[ "$fixture_certificates_reused" == false ]]; then
   openssl req -new -newkey rsa:3072 -nodes -subj "/CN=localhost" \
     -addext "basicConstraints=critical,CA:FALSE" \
     -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
-    -addext "extendedKeyUsage=serverAuth,clientAuth" \
+    -addext "extendedKeyUsage=serverAuth" \
     -addext "subjectAltName=DNS:localhost,DNS:conference.localhost,DNS:pubsub.localhost" -keyout "$cert_dir/federation-a.key" -out "$cert_dir/federation-a.csr" >/dev/null 2>&1
   openssl x509 -req -days 1 -in "$cert_dir/federation-a.csr" -CA "$cert_dir/federation-ca.crt" \
     -CAkey "$cert_dir/federation-ca.key" -CAcreateserial -copy_extensions copy \

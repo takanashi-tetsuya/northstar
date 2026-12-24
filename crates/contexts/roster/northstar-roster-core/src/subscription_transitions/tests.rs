@@ -52,7 +52,8 @@ fn outbound_commands_match_every_storage_state() {
                                 pending: pending_effect,
                                 forward,
                                 auto_reply: None,
-                                send_unavailable: false,
+                                // Declining a request reveals nothing.
+                                send_unavailable: action == Unsubscribed && from,
                             }
                         );
                     }
@@ -212,6 +213,9 @@ fn local_commands_match_every_pair_of_storage_states() {
                                     pending_outbound,
                                     pending_inbound,
                                     effect,
+                                    withdraw_actor: action == Unsubscribed && from,
+                                    withdraw_target: action == Unsubscribe
+                                        && matches!(target_index, 2 | 3),
                                 }
                             );
                         }

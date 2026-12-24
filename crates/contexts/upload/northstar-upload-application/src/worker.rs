@@ -513,15 +513,37 @@ pub async fn serve<R: UploadMaintenanceRepository>(
 
         match context.repository.claim_upload_storage_jobs().await {
             Ok(jobs) => {
+                // A job also returns its claim itself. The loop below must not
+                // wait for the database: the other jobs stand still meanwhile
+                // and may hold every connection of the small storage pool.
                 let outcomes = stream::iter(jobs).map(|job| {
                     let context = Arc::clone(&context);
                     async move {
                         let result = process_storage_job(&context, &job).await;
-                        (job, result)
+                        let returned = match &result {
+                            Ok(_) => Ok(true),
+                            Err(error) if crate::store::is_upload_safety_error(error) => {
+                                context
+                                    .repository
+                                    .defer_upload_storage_job(job.id, job.claim_token)
+                                    .await
+                            }
+                            Err(error) => {
+                                context
+                                    .repository
+                                    .fail_upload_storage_job(
+                                        job.id,
+                                        job.claim_token,
+                                        &error.to_string(),
+                                    )
+                                    .await
+                            }
+                        };
+                        (job, result, returned)
                     }
                 });
                 let mut outcomes = outcomes.buffer_unordered(4);
-                while let Some((job, result)) = outcomes.next().await {
+                while let Some((job, result, returned)) = outcomes.next().await {
                     match result {
                         Ok(StorageOutcome::Completed) => {
                             note_storage_job_success(&context, &job.action)
@@ -529,11 +551,7 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                         Ok(StorageOutcome::Deferred) => {}
                         Err(error) => {
                             if crate::store::is_upload_safety_error(&error) {
-                                if let Err(db_error) = context
-                                    .repository
-                                    .defer_upload_storage_job(job.id, job.claim_token)
-                                    .await
-                                {
+                                if let Err(db_error) = returned {
                                     failures += 1;
                                     note_reconciliation_failure(&context);
                                     tracing::error!(
@@ -547,15 +565,7 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                             failures += 1;
                             note_storage_job_failure(&context, &job.action, &error);
                             tracing::error!(job_id=job.id, upload_id=%job.object_id, action=%job.action, ?error, "upload storage reconciliation failed");
-                            if let Err(db_error) = context
-                                .repository
-                                .fail_upload_storage_job(
-                                    job.id,
-                                    job.claim_token,
-                                    &error.to_string(),
-                                )
-                                .await
-                            {
+                            if let Err(db_error) = returned {
                                 failures += 1;
                                 note_reconciliation_failure(&context);
                                 tracing::error!(
@@ -582,11 +592,30 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                     let context = Arc::clone(&context);
                     async move {
                         let result = process_cleanup_job(&context, &job).await;
-                        (job, result)
+                        let returned = match &result {
+                            Ok(_) => Ok(true),
+                            Err(error) if crate::store::is_upload_safety_error(error) => {
+                                context
+                                    .repository
+                                    .defer_queued_upload_cleanup(job.object_id, job.claim_token)
+                                    .await
+                            }
+                            Err(error) => {
+                                context
+                                    .repository
+                                    .fail_queued_upload_cleanup(
+                                        job.object_id,
+                                        job.claim_token,
+                                        &error.to_string(),
+                                    )
+                                    .await
+                            }
+                        };
+                        (job, result, returned)
                     }
                 });
                 let mut outcomes = outcomes.buffer_unordered(4);
-                while let Some((job, result)) = outcomes.next().await {
+                while let Some((job, result, returned)) = outcomes.next().await {
                     match result {
                         Ok(CleanupOutcome::Completed) => {
                             context
@@ -597,11 +626,7 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                         Ok(CleanupOutcome::Deferred) => {}
                         Err(error) => {
                             if crate::store::is_upload_safety_error(&error) {
-                                if let Err(db_error) = context
-                                    .repository
-                                    .defer_queued_upload_cleanup(job.object_id, job.claim_token)
-                                    .await
-                                {
+                                if let Err(db_error) = returned {
                                     failures += 1;
                                     note_reconciliation_failure(&context);
                                     tracing::error!(upload_id=%job.object_id, ?db_error, "failed to defer upload cleanup after authority invalidation");
@@ -621,15 +646,7 @@ pub async fn serve<R: UploadMaintenanceRepository>(
                                     .fetch_add(1, Ordering::Relaxed);
                             }
                             tracing::error!(upload_id=%job.object_id, ?error, "upload object deletion failed");
-                            if let Err(db_error) = context
-                                .repository
-                                .fail_queued_upload_cleanup(
-                                    job.object_id,
-                                    job.claim_token,
-                                    &error.to_string(),
-                                )
-                                .await
-                            {
+                            if let Err(db_error) = returned {
                                 failures += 1;
                                 note_reconciliation_failure(&context);
                                 tracing::error!(upload_id=%job.object_id, ?db_error, "failed to release upload cleanup job");

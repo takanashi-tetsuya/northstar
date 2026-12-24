@@ -5,10 +5,12 @@ use super::*;
 /// Convert expired rows into durable exact-locator deletion work. PostgreSQL
 /// metadata remains until the worker has proved both stage and object absent.
 pub async fn cleanup_expired_upload_slots(pool: &PgPool) -> Result<Vec<Uuid>> {
-    Ok(sqlx::query_scalar::<_, Uuid>(
-        "SELECT object_id FROM northstar_upload_admit_expired_cleanup()",
-    )
-    .fetch_all(pool)
+    Ok(retry_contention(|| {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT object_id FROM northstar_upload_admit_expired_cleanup()",
+        )
+        .fetch_all(pool)
+    })
     .await?)
 }
 
@@ -44,16 +46,14 @@ pub async fn complete_queued_upload_cleanup(
     claim_token: Uuid,
 ) -> Result<bool> {
     // The capability's first operation is SQL-native NOWAIT capacity
-    // admission. A held ledger returns 55P03 immediately, and central error
-    // mapping turns that retryable condition into a 503 rather than waiting
-    // behind the cleanup owner.
-    Ok(
+    // admission. A ledger that stays held is reported as 55P03.
+    Ok(retry_contention(|| {
         sqlx::query_scalar("SELECT northstar_upload_complete_cleanup($1,$2)")
             .bind(id)
             .bind(claim_token)
             .fetch_one(pool)
-            .await?,
-    )
+    })
+    .await?)
 }
 
 /// A deletion claimant may touch storage only after the durable promotion job
@@ -181,13 +181,13 @@ pub async fn complete_upload_storage_job(
     id: i64,
     claim_token: Uuid,
 ) -> Result<bool> {
-    Ok(
+    Ok(retry_contention(|| {
         sqlx::query_scalar::<_, bool>("SELECT northstar_upload_complete_storage_job($1,$2)")
             .bind(id)
             .bind(claim_token)
             .fetch_one(pool)
-            .await?,
-    )
+    })
+    .await?)
 }
 
 pub async fn confirm_upload_stage_absence(

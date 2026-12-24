@@ -222,6 +222,8 @@ pub struct PasswordChangeRequest<'a> {
     pub user_id: Uuid,
     pub expected_auth_generation: i64,
     pub password: &'a str,
+    /// Proves to the database that a live stream of the account asks.
+    pub stream_credential: &'a str,
 }
 
 pub struct DeletionQuiesceRequest<'a> {

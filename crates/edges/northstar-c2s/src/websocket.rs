@@ -247,6 +247,8 @@ pub async fn websocket_connection<H: C2sHost>(
         );
         let resource_bind_deadline = session.resource_bind_deadline();
         let idle_deadline = peer_idle.close_at(session.registration_deadline());
+        let probe_at = peer_idle.probe_at();
+        let ack_overdue_at = peer_idle.ack_overdue_at(session.sm_ack_requested_at());
         tokio::select! {
             _ = actor_shutdown.cancelled() => {
                 let reason = send_cancellation
@@ -278,6 +280,28 @@ pub async fn websocket_connection<H: C2sHost>(
                     &mut terminal_sequence,
                 ).await;
                 break;
+            }
+            _ = transport_clock::sleep_until(ack_overdue_at) => {
+                // The stream stays resumable: the client may come back on another network.
+                tracing::debug!(peer_ip = %session.peer_ip(), "closed XMPP connection that left an XEP-0198 request unanswered");
+                let opening = !session.is_stream_open();
+                let domain = session.local_domain().to_owned();
+                websocket_fatal_error(
+                    &mut socket,
+                    &domain,
+                    opening,
+                    northstar_xml_builder::stream::stream_error(StreamErrorCondition::ConnectionTimeout),
+                    &mut terminal_sequence,
+                ).await;
+                break;
+            }
+            _ = transport_clock::sleep_until(probe_at) => {
+                peer_idle.probe_sent();
+                if let Some(probe) = session.liveness_probe(transport_clock::Instant::now()) {
+                    if !websocket_send_live(&mut socket, websocket_text(&probe), &send_cancellation).await {
+                        break;
+                    }
+                }
             }
             _ = authentication_watch.tick(), if !session.is_authenticated() => {
                 if session.unauthenticated_timed_out(transport_clock::Instant::now()) {
@@ -435,6 +459,9 @@ pub async fn websocket_connection<H: C2sHost>(
                             ).await;
                             break;
                         }
+                        if !websocket_request_sm_ack(&mut socket, &mut session, &send_cancellation).await {
+                            break;
+                        }
                         session.start_post_action_tasks();
                     },
                     Some(Ok(Message::Ping(value))) => {
@@ -479,7 +506,7 @@ pub async fn websocket_connection<H: C2sHost>(
                     _ => {}
                 }
             }
-            outgoing = rx.recv() => {
+            outgoing = rx.recv(), if session.sm_window_open() => {
                 let Some(outgoing) = outgoing else { break; };
                 let outgoing = session.csi_filter_outbound(outgoing);
                 if let Some(outgoing) = outgoing {
@@ -493,6 +520,7 @@ pub async fn websocket_connection<H: C2sHost>(
                         &send_cancellation,
                     )
                     .await
+                        || !websocket_request_sm_ack(&mut socket, &mut session, &send_cancellation).await
                     {
                         break;
                     }
@@ -520,6 +548,19 @@ pub async fn websocket_connection<H: C2sHost>(
         websocket_terminate(&mut socket, &session, reason, &mut terminal_sequence).await;
     }
     finish_protocol_session(&mut session, transport).await;
+}
+
+/// Asks for the acknowledgement of what was just written, unless a request is already on the way. False once the write
+/// failed or was stopped by a termination.
+async fn websocket_request_sm_ack<P: StreamSession>(
+    socket: &mut WebSocket,
+    session: &mut P,
+    cancellation: &LiveWriteCancellation<'_>,
+) -> bool {
+    match session.take_sm_ack_request(transport_clock::Instant::now()) {
+        Some(request) => websocket_send_live(socket, websocket_text(request), cancellation).await,
+        None => true,
+    }
 }
 
 pub(super) async fn websocket_record_and_send_item<

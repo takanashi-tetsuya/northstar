@@ -3,7 +3,9 @@
 use dashmap::DashMap;
 use northstar_stream::client_admission::AdmissionKey;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
 
 #[derive(Clone)]
 pub struct UploadAdmission {
@@ -12,6 +14,33 @@ pub struct UploadAdmission {
     /// IPv4 and one IPv6 /64 is one client.
     pub by_ip: Arc<DashMap<AdmissionKey, usize>>,
     pub max_per_ip: usize,
+    /// Places for requests that wait for their turn; the rest are refused.
+    pub waiting: Arc<Semaphore>,
+}
+
+const MAX_WAITING: usize = 64;
+const WAIT_LIMIT: Duration = Duration::from_secs(30);
+const WAIT_POLL: Duration = Duration::from_millis(50);
+
+impl UploadAdmission {
+    /// Waits for a turn. An application that sends or shows many files at once
+    /// opens more requests than one address may run, and it does not repeat a
+    /// refused one. Nothing is read or sent meanwhile; only the connection is
+    /// held.
+    pub async fn wait_for<G>(&self, acquire: impl Fn() -> Option<G>) -> Option<G> {
+        if let Some(guard) = acquire() {
+            return Some(guard);
+        }
+        let _place = self.waiting.try_acquire().ok()?;
+        let deadline = Instant::now() + WAIT_LIMIT;
+        while Instant::now() < deadline {
+            tokio::time::sleep(WAIT_POLL).await;
+            if let Some(guard) = acquire() {
+                return Some(guard);
+            }
+        }
+        None
+    }
 }
 
 pub enum UploadRuntime {
@@ -43,6 +72,7 @@ impl UploadRuntime {
             semaphore: Arc::new(Semaphore::new(upload_download_max_concurrent)),
             by_ip: Arc::new(DashMap::new()),
             max_per_ip: upload_download_max_per_ip,
+            waiting: Arc::new(Semaphore::new(MAX_WAITING)),
         };
         match upload_mode {
             northstar_config::UploadMode::Enabled => Self::Enabled {
@@ -50,6 +80,7 @@ impl UploadRuntime {
                     semaphore: Arc::new(Semaphore::new(32)),
                     by_ip: Arc::new(DashMap::new()),
                     max_per_ip: 4,
+                    waiting: Arc::new(Semaphore::new(MAX_WAITING)),
                 },
                 downloads: downloads(),
             },
@@ -134,6 +165,29 @@ impl Drop for UploadRequestGuard {
 mod tests {
     use super::*;
     use northstar_config::UploadMode;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_above_the_limit_waits_for_its_turn_and_a_flood_is_refused() {
+        let admission = UploadAdmission {
+            semaphore: Arc::new(Semaphore::new(8)),
+            by_ip: Arc::new(DashMap::new()),
+            max_per_ip: 1,
+            waiting: Arc::new(Semaphore::new(1)),
+        };
+        let ip = "192.0.2.1".parse().unwrap();
+        let wait = || admission.wait_for(|| admission.try_acquire_download(ip));
+        let first = wait().await.unwrap();
+        let (second, refused, ()) = tokio::join!(wait(), wait(), async {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            drop(first);
+        });
+        assert!(second.is_some() && refused.is_none());
+
+        let started = Instant::now();
+        assert!(wait().await.is_none());
+        assert!(started.elapsed() >= WAIT_LIMIT);
+        assert_eq!(admission.waiting.available_permits(), 1);
+    }
 
     #[test]
     fn upload_runtime_matches_the_upload_mode() {

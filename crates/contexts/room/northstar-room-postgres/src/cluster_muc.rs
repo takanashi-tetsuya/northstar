@@ -6,6 +6,7 @@
 //! audience before commit.
 
 use anyhow::{Context, Result};
+use northstar_room_core::occupancy::SerializableMucOccupant;
 #[cfg(test)]
 use northstar_time::Utc;
 use serde::Serialize;
@@ -455,13 +456,6 @@ pub async fn expire_due_in_room(tx: &mut Transaction<'_, Postgres>, room_id: Uui
     let mut expired = 0_u64;
     for row in rows {
         let occupancy = occupancy_from_row(&row);
-        let target = ClusterMucOccupancyTarget::from(&occupancy);
-        let operation_id = Uuid::new_v4();
-        let digest = request_digest(&json!({
-            "target":&target,"lease_until":occupancy.lease_until,
-            "transition":"expire","clock":"postgresql",
-        }))?;
-        let (_unused, event_sequence) = allocate_room_epochs(tx, room_id, false).await?;
         let changed: Option<bool> =
             sqlx::query_scalar("SELECT northstar_cluster_muc_occupancy_expire($1,$2,$3,$4,$5)")
                 .bind(room_id)
@@ -480,32 +474,186 @@ pub async fn expire_due_in_room(tx: &mut Transaction<'_, Postgres>, room_id: Uui
             "lease_until":occupancy.lease_until,
         });
         let details = json!({"state":"expired","status":332});
-        insert_operation_and_outbox(
+        record_ended_occupancy(
             tx,
-            OperationRecord {
-                operation_id,
-                room_id,
-                room_epoch,
-                kind: "expire",
-                digest: &digest,
-                actor_bare_jid: None,
-                actor_full_jid: None,
-                actor_affiliation: None,
-                authorization_source: "system",
-                authorization_snapshot: &authorization,
-                target: Some(&target),
-                config_version_before: config_version,
-                config_version_after: config_version,
-                event_sequence,
-                event_id: operation_id,
-                audience: &audience,
-                details: &details,
-            },
+            (room_epoch, config_version),
+            &occupancy,
+            "expire",
+            &authorization,
+            &details,
+            &audience,
         )
         .await?;
         expired += 1;
     }
     Ok(expired)
+}
+
+/// Ends the occupancy that an earlier connection of the joining full JID left
+/// in the room, and tells the others that it is gone.
+///
+/// The joining connection has proved in this transaction that the full JID is
+/// its own, so the earlier one no longer exists: the server was restarted, or
+/// the application connected again before its old connection timed out.
+/// Otherwise the application gets a conflict for every nickname until the
+/// lease ends, and gives the room up.
+pub(crate) async fn replace_earlier_occupancy(
+    tx: &mut Transaction<'_, Postgres>,
+    room_id: Uuid,
+    (room_epoch, config_version): (Uuid, i64),
+    full_jid: &str,
+    principal: &ClusterMucPrincipal,
+) -> Result<Option<ClusterMucOccupancyTarget>> {
+    let earlier = sqlx::query(
+        "SELECT * FROM cluster_muc_occupancies
+          WHERE room_id=$1 AND full_jid=$2 AND state IN ('active','suspended')",
+    )
+    .bind(room_id)
+    .bind(full_jid)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(earlier) = earlier else {
+        return Ok(None);
+    };
+    let local_user_id: Option<Uuid> = earlier.get("local_user_id");
+    let earlier = occupancy_from_row(&earlier);
+    let same_principal = match principal {
+        ClusterMucPrincipal::Local { user_id, .. } => local_user_id == Some(*user_id),
+        ClusterMucPrincipal::Federated {
+            authenticated_domain,
+            ..
+        } => earlier.authenticated_domain.as_deref() == Some(authenticated_domain),
+    };
+    if !same_principal {
+        return Ok(None);
+    }
+    let target = ClusterMucOccupancyTarget::from(&earlier);
+    anyhow::ensure!(
+        occupancy_authority::revoke_occupancy(tx, &target, true).await?,
+        "replaced MUC occupancy changed under its room lock"
+    );
+    let audience = active_audience(tx, room_id).await?;
+    if !audience.is_empty() {
+        capacity::CapacityPlan::all().lock_outbox(tx).await?;
+    }
+    record_ended_occupancy(
+        tx,
+        (room_epoch, config_version),
+        &earlier,
+        "leave",
+        &json!({"source":"replaced_connection"}),
+        &json!({"state":"revoked"}),
+        &audience,
+    )
+    .await?;
+    Ok(Some(target))
+}
+
+/// Announces an occupancy that ended without a request of its owner.
+async fn record_ended_occupancy(
+    tx: &mut Transaction<'_, Postgres>,
+    (room_epoch, config_version): (Uuid, i64),
+    occupancy: &ClusterMucOccupancy,
+    kind: &str,
+    authorization: &Value,
+    details: &Value,
+    audience: &[ClusterMucAudienceSnapshot],
+) -> Result<()> {
+    let target = ClusterMucOccupancyTarget::from(occupancy);
+    let operation_id = Uuid::new_v4();
+    let digest = request_digest(&json!({
+        "target":&target,"lease_until":occupancy.lease_until,
+        "transition":kind,"clock":"postgresql",
+    }))?;
+    let (_unused, event_sequence) = allocate_room_epochs(tx, target.room_id, false).await?;
+    insert_operation_and_outbox(
+        tx,
+        OperationRecord {
+            operation_id,
+            room_id: target.room_id,
+            room_epoch,
+            kind,
+            digest: &digest,
+            actor_bare_jid: None,
+            actor_full_jid: None,
+            actor_affiliation: None,
+            authorization_source: "system",
+            authorization_snapshot: authorization,
+            target: Some(&target),
+            config_version_before: config_version,
+            config_version_after: config_version,
+            event_sequence,
+            event_id: operation_id,
+            audience,
+            details,
+        },
+    )
+    .await
+}
+
+/// Ends the occupancies that a stopped process left active, unless their
+/// stream can still be resumed, tells the rooms,
+/// and returns the occupants of other servers among them. Their servers are
+/// still connected as far as they know, so only a message from this server
+/// can tell them that they are no longer in the room.
+///
+/// Only the process that owns every client session may do this, before it
+/// accepts connections.
+pub async fn end_abandoned_occupancies(
+    pool: &PgPool,
+    domain: &str,
+) -> Result<Vec<SerializableMucOccupant>> {
+    let _: i64 = sqlx::query_scalar("SELECT northstar_cluster_muc_occupancy_end_abandoned()")
+        .fetch_one(pool)
+        .await?;
+    let rooms = sqlx::query(
+        "SELECT id,localpart,occupant_id_secret,non_anonymous FROM muc_rooms
+          WHERE id IN (SELECT room_id FROM cluster_muc_occupancies
+                        WHERE state='active' AND lease_until<=clock_timestamp())
+          ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut remote = Vec::new();
+    for room in rooms {
+        let room_id: Uuid = room.get("id");
+        let mut tx = pool.begin().await?;
+        if lock_room(&mut tx, room_id).await?.is_none() {
+            tx.rollback().await?;
+            continue;
+        }
+        let occupants = sqlx::query(
+            "SELECT * FROM cluster_muc_occupancies
+              WHERE room_id=$1 AND identity_kind='federated' AND state='active'
+                AND lease_until<=clock_timestamp()
+              ORDER BY occupancy_epoch",
+        )
+        .bind(room_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        expire_due_in_room(&mut tx, room_id).await?;
+        tx.commit().await?;
+        let secret: Option<Vec<u8>> = room.get("occupant_id_secret");
+        for occupant in occupants.iter().map(occupancy_from_row) {
+            remote.push(SerializableMucOccupant {
+                room_jid: format!("{}@conference.{domain}", room.get::<&str, _>("localpart")),
+                occupant_id: secret.as_deref().map_or_else(String::new, |secret| {
+                    northstar_room_core::stanza::muc_occupant_id(secret, &occupant.bare_jid)
+                }),
+                full_jid: occupant.full_jid,
+                nick: occupant.nick,
+                affiliation: occupant.affiliation,
+                role: occupant.role,
+                room_non_anonymous: room.get("non_anonymous"),
+                cluster_epoch: occupant.occupant_incarnation,
+                connection_id: occupant.connection_uuid,
+                federated_domain: occupant.authenticated_domain,
+                sm_session_id: None,
+                payload: String::new(),
+            });
+        }
+    }
+    Ok(remote)
 }
 
 /// Bounded, multi-node-safe expiry sweep. The room row serializes this with

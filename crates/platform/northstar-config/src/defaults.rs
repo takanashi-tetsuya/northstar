@@ -55,7 +55,7 @@ pub(super) fn default_sm_claim_lease() -> u64 {
     30
 }
 pub(super) fn default_sm_max_unacked_stanzas() -> usize {
-    512
+    2048
 }
 pub(super) fn default_sm_max_unacked_bytes() -> usize {
     4 * 1024 * 1024
@@ -76,7 +76,7 @@ pub(super) fn default_sm_max_resumable_sessions() -> usize {
     4096
 }
 pub(super) fn default_sm_ip_binding() -> String {
-    "subnet".to_owned()
+    "none".to_owned()
 }
 pub(super) fn default_turn_credentials_ttl() -> u64 {
     3600
@@ -188,7 +188,7 @@ pub(super) fn default_pow_max() -> u64 {
     524288
 }
 pub(super) fn default_message_free_burst() -> usize {
-    60
+    240
 }
 pub(super) fn default_pow_max_device_seconds() -> u64 {
     8
@@ -377,10 +377,10 @@ pub(super) fn default_s2s_outbox_retry_base() -> u64 {
     5
 }
 pub(super) fn default_s2s_outbox_retry_max() -> u64 {
-    3600
+    300
 }
 pub(super) fn default_s2s_outbox_max_attempts() -> i32 {
-    200
+    2_500
 }
 pub(super) fn default_s2s_outbox_claim_batch() -> i64 {
     128

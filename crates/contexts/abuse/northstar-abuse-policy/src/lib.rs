@@ -28,7 +28,7 @@ pub use cooldown::{
     trim_event_timestamps_utc,
 };
 pub use escalation::{
-    build_requirement, calculate_work_factor, hard_wait_seconds, policy,
+    build_requirement, calculate_work_factor, hard_wait_seconds, missing_proof_is_punished, policy,
     prefetched_message_challenge_remains_sufficient, step_from_events, Policy, ABUSE_NOTICE,
 };
 pub use model::{

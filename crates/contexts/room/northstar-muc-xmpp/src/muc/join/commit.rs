@@ -133,6 +133,7 @@ pub(super) async fn commit_join<S: MucSession>(
             && committed.actor.owner_node_id == session.host().muc_cluster_node_id(),
         "committed MUC join changed the local principal or owner"
     );
+    super::projection::remove_replaced_occupant(session.host(), room_jid, &committed);
     super::projection::apply_committed_join(&mut occupant, room, &committed)?;
     let cluster_event_id = Some(cluster_operation_id.to_string());
     if let Err(error) = session

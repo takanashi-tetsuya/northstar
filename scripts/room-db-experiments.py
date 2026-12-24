@@ -69,6 +69,8 @@ EXPECTED_TESTS = {
         'room::muc_live_audience::groupchat_admission_then_account_deletion_completes_in_one_order',
         'room::muc_live_audience::retraction_and_account_deletion_take_user_before_room',
         'room::muc_live_audience::disabled_account_is_rejected_under_the_user_fence',
+        'room::muc_live_audience::a_new_connection_of_the_same_full_jid_replaces_its_earlier_occupancy',
+        'room::muc_live_audience::a_restarted_server_ends_the_occupancies_that_cannot_be_resumed',
         'room::muc_lifecycle_effects::occupied_locked_room_expiry_revokes_the_creator_and_returns_exact_effects',
         'room::muc_lifecycle_effects::expiry_effects_do_not_touch_a_replacement_room',
         'room::muc_lifecycle_effects::owner_cancel_returns_the_cancelled_incarnation_only',

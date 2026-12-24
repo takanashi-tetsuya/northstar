@@ -191,5 +191,6 @@ pub async fn transition_remote_presence_subscription_in_transaction<E: RosterTra
         subscription: decision.facts.subscription().to_owned(),
         change,
         routed: decision.forward,
+        send_unavailable: decision.send_unavailable,
     }))
 }

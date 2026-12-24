@@ -480,6 +480,16 @@ impl SessionSmHost for ServerNode {
         }
     }
 
+    fn replace_bound_route(
+        &self,
+        key: &str,
+        user_id: uuid::Uuid,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
+        self.session
+            .live()
+            .sessions()
+            .replace_bound_route(key, user_id)
+    }
     fn sm_pending_route_removal_signal(
         &self,
         key: &str,

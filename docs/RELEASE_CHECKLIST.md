@@ -523,6 +523,13 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds abuse report and appeal creation to the reporter's REST bearer,
   drops the two old signatures and makes two report row locks private;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0256`](../migrations/0256_own_password_change.sql),
+  which lets an XMPP client change the password of its own account with
+  separated database roles; reconcile exact grants right after it. Nodes can
+  be upgraded one by one.
+- [ ] Apply [migration `0257`](../migrations/0257_abandoned_session_leases.sql),
+  which lets clients back in at once after a crash of a single server;
+  reconcile exact grants right after it. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

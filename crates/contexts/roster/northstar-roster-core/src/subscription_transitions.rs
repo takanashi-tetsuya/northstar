@@ -104,6 +104,10 @@ pub struct LocalSubscriptionDecision<'a> {
     pub pending_outbound: PendingSubscriptionChange,
     pub pending_inbound: PendingSubscriptionChange,
     pub effect: LocalPresenceEffect,
+    /// The target lost its view of the actor's presence.
+    pub withdraw_actor: bool,
+    /// The actor lost its view of the target's presence.
+    pub withdraw_target: bool,
 }
 
 pub fn local_subscription_transition<'a>(
@@ -126,6 +130,8 @@ pub fn local_subscription_transition<'a>(
         pending_outbound: Keep,
         pending_inbound: Keep,
         effect: Suppressed,
+        withdraw_actor: false,
+        withdraw_target: false,
     };
     match action {
         Subscribe if target.approved => {
@@ -158,6 +164,7 @@ pub fn local_subscription_transition<'a>(
             next.target.revoke(From);
             next.pending_outbound = Delete;
             next.effect = Forward;
+            next.withdraw_target = target.permits_from();
         }
         Unsubscribed => {
             next.actor.revoke(From);
@@ -167,6 +174,8 @@ pub fn local_subscription_transition<'a>(
                 next.target.revoke(To);
                 next.target.ask = Ok(AskType::None);
                 next.effect = Forward;
+                // Declining a request must not reveal that the account is online.
+                next.withdraw_actor = actor.permits_from();
             }
         }
     }
@@ -284,6 +293,7 @@ pub fn outbound_subscription_transition(
             next.facts.approved = false;
             next.pending = Delete;
             next.forward = pending || facts.permits_from();
+            next.send_unavailable = facts.permits_from();
         }
     }
     next.journal = next.facts != facts;

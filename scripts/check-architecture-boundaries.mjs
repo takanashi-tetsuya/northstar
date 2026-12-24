@@ -2630,7 +2630,7 @@ const uploadSource = read('crates/edges/northstar-http/src/upload.rs');
 const uploadGet = structBody(uploadSource, 'pub async fn upload_get<R: HttpRepositories>(');
 const uploadReadContext = structBody(read('crates/edges/northstar-http/src/contexts/upload_http_read.rs'), 'pub struct UploadHttpReadContext');
 if (!uploadSource.includes('State(state): State<UploadHttpReadContext<R>>')
-    || !uploadGet.includes('let download_guard = state.acquire_download(client_ip)')
+    || !uploadGet.includes('let download_guard = state.wait_for_download(client_ip)')
     || !uploadGet.includes('let _download_guard = download_guard;')
     || /\b(?:ServerNode|Metrics|PgPool)\b/.test(uploadReadContext)
     || !read('src/node/hosts/http.rs').includes('admission: self.upload.runtime.download_admission().cloned()')) {

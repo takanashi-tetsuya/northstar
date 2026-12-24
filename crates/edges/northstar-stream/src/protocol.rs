@@ -92,6 +92,7 @@ pub struct SmSubstate {
     pub outbound_h: u32,
     pub acked_h: u32,
     pub unacked: VecDeque<crate::outbound::SmUnackedStanza>,
+    ack_request: sm::ack_request::SmAckRequest,
     /// Process-local bytes retained for a resumable XEP-0198 epoch.
     pub capacity: Option<northstar_session_application::sm_capacity::SmCapacityLease>,
     /// One replaceable observation; retained old handles keep their own facts.

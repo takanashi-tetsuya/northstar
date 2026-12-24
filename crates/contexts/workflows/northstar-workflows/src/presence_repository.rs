@@ -179,6 +179,8 @@ impl PresenceRepository for PostgresPresenceRepository {
                     actor_change: transition.actor_change,
                     target_change: transition.target_change,
                     pending_created_at_micros: transition.pending_created_at_micros,
+                    withdraw_actor: transition.withdraw_actor,
+                    withdraw_target: transition.withdraw_target,
                 })
             }
         })
@@ -319,6 +321,7 @@ fn map_remote_transition(
                 subscription: transition.subscription,
                 change: transition.change,
                 routed: transition.routed,
+                send_unavailable: transition.send_unavailable,
             })
         }
     }

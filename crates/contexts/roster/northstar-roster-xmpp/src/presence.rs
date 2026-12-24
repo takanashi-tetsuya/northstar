@@ -37,6 +37,7 @@ pub(crate) use self::broadcast::{
 };
 pub use self::directed::{directed_presence_gate, route_directed_presence, PresenceGate};
 pub use self::notice::deliver_service_messages;
+pub(crate) use self::subscriptions::withdraw_local_presence;
 pub(crate) use northstar_xmpp_avatar::vcard_update::inject_vcard_avatar_hash;
 
 use self::directed::DirectedPresencePlan;

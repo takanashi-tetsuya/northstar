@@ -215,10 +215,10 @@ pub trait MucHost:
     ) -> impl Future<Output = Result<HashMap<String, String>>> + Send;
     fn federated_muc_join_room(&self, room_jid: &str) -> impl Future<Output = Result<()>> + Send;
     fn federated_muc_leave_room(&self, room_jid: &str) -> impl Future<Output = Result<()>> + Send;
-    fn federated_muc_occupants_for_closed_connection(
+    fn federated_muc_occupants_of(
         &self,
         authenticated_domain: &str,
-        connection_id: uuid::Uuid,
+        connection_id: Option<uuid::Uuid>,
     ) -> Vec<Occupant<Self>>;
     fn federated_muc_owner_node_id(&self) -> &str;
     fn federated_muc_publish_nickname_change(

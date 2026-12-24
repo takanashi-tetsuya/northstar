@@ -18,6 +18,10 @@ pub async fn clear_scram_sha1_credentials(pool: &PgPool) -> Result<u64> {
 /// mapping, preventing a historical iteration count from becoming a trivial
 /// account-existence oracle. New/rotated credentials always use the configured
 /// profile, which is included even before the first such account exists.
+///
+/// A cost that no account has must stay out: a challenge with it would tell
+/// that the name is unknown. That holds for the RFC minimum and for the
+/// durable floors, which only bound later verifiers.
 pub async fn scram_iteration_profiles(pool: &PgPool, configured: u32) -> Result<Vec<u32>> {
     anyhow::ensure!(
         (auth::MIN_SCRAM_ITERATIONS..=auth::MAX_SCRAM_ITERATIONS).contains(&configured),
@@ -28,10 +32,6 @@ pub async fn scram_iteration_profiles(pool: &PgPool, configured: u32) -> Result<
              SELECT scram_sha256_iterations AS iterations FROM users
              UNION
              SELECT scram_sha1_iterations AS iterations FROM users
-             UNION
-             SELECT scram_sha256_iteration_floor AS iterations FROM users
-             UNION
-             SELECT scram_sha1_iteration_floor AS iterations FROM users
          ) profiles
          WHERE iterations IS NOT NULL
          ORDER BY iterations",
@@ -41,12 +41,11 @@ pub async fn scram_iteration_profiles(pool: &PgPool, configured: u32) -> Result<
     .context("could not load SCRAM iteration profiles")?;
     // Do not impose a second, artificial cardinality limit here. Every row is
     // already bounded by the account-capacity authority and contributes at
-    // most two current values plus two durable floors. Refusing to start at
+    // most two current values. Refusing to start at
     // 65 distinct historical costs turned otherwise-valid rolling upgrades
     // into an availability failure; truncating instead would make the omitted
     // profiles an account-enumeration signal.
-    let mut profiles = Vec::with_capacity(stored.len() + 2);
-    profiles.push(auth::MIN_SCRAM_ITERATIONS);
+    let mut profiles = Vec::with_capacity(stored.len() + 1);
     profiles.push(configured);
     for stored in stored {
         let stored = u32::try_from(stored).context("stored SCRAM iteration count is negative")?;
@@ -812,6 +811,44 @@ pub async fn apply_prepared_password_change_in_tx(
     Ok(PasswordChangeOutcome::Changed)
 }
 
+/// Replaces the credentials of the account whose live stream holds
+/// `stream_credential`; the database refuses any other caller (migration 0256).
+pub async fn change_own_password_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    expected_auth_generation: i64,
+    creds: auth::PasswordCredentials,
+    stream_credential: &str,
+) -> Result<bool> {
+    let scram_iterations = i32::try_from(creds.scram_iterations)?;
+    let sha1_iterations = creds
+        .scram_sha1_stored_key
+        .as_ref()
+        .map(|_| scram_iterations);
+    sqlx::query_scalar(
+        "SELECT northstar_user_change_own_password(
+            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+    )
+    .bind(user_id)
+    .bind(expected_auth_generation)
+    .bind(&creds.hash)
+    .bind(&creds.scram_salt)
+    .bind(scram_iterations)
+    .bind(&creds.scram_stored_key)
+    .bind(&creds.scram_server_key)
+    .bind(&creds.scram_sha1_salt)
+    .bind(sha1_iterations)
+    .bind(&creds.scram_sha1_stored_key)
+    .bind(&creds.scram_sha1_server_key)
+    .bind(stream_credential)
+    .fetch_one(&mut **tx)
+    .await
+    .context("stream password-change capability failed")
+}
+
+/// Replaces an account's credentials in a test. Only the authentication login
+/// may execute this capability in a deployment with separated roles.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn apply_password_credentials_in_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user_id: Uuid,

@@ -101,6 +101,12 @@ mod account_ports {
             assert_eq!(_request.user_id, Uuid::from_u128(303));
             assert_eq!(_request.expected_auth_generation, 2);
             assert_eq!(_request.password, "correct-horse-battery");
+            if _request.proof.is_none() {
+                self.events.lock().unwrap().push("password changed");
+                return Ok(PasswordChangeOutcome::Changed {
+                    auth_generation_exclusive: 3,
+                });
+            }
             assert_eq!(_request.proof.unwrap().nonce, "42");
             assert_eq!(_request.intent, &northstar_abuse_policy::PowIntent::xmpp(
             northstar_abuse_policy::AbuseAction::PasswordChange, "/xmpp/password-change",
@@ -117,6 +123,10 @@ mod account_ports {
         ) -> Result<DeletionQuiesceOutcome> {
             assert_eq!(_request.user_id, Uuid::from_u128(303));
             assert_eq!(_request.expected_auth_generation, 2);
+            if _request.proof.is_none() {
+                self.events.lock().unwrap().push("account quiesced");
+                return Ok(DeletionQuiesceOutcome::Quiesced);
+            }
             assert_eq!(_request.proof.unwrap().nonce, "42");
             assert_eq!(
                 _request.intent,

@@ -93,9 +93,9 @@ fn loaded_and_raw_configuration_remain_move_only() {
 }
 
 #[test]
-fn message_free_burst_defaults_to_sixty() {
+fn message_free_burst_leaves_room_for_typing_notifications() {
     let config = startup_policy_fixture();
-    assert_eq!(config.raw.abuse_message_free_burst, 60, "default burst");
+    assert_eq!(config.raw.abuse_message_free_burst, 240, "default burst");
 }
 
 #[test]

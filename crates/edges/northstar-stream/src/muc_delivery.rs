@@ -15,8 +15,8 @@ use northstar_room_application::cluster_muc_receipt_claim::ClusterMucReceiptClai
 use northstar_room_application::cluster_muc_receipt_claim::ClusterMucReceiptClaimService;
 use northstar_room_application::muc_delivery::MucDeliveryRepository;
 use northstar_room_application::room_delivery_policy::{
-    PrivacyStanzaKind, RoomDeliveryPolicyQuery, RoomPolicyLiveSession, RoomPolicyRoute,
-    RoomPolicySubject,
+    PrivacyStanzaKind, RoomDeliveryDecision, RoomDeliveryPolicyQuery, RoomPolicyLiveSession,
+    RoomPolicyRoute, RoomPolicySubject,
 };
 use northstar_room_core::ClusterMucOutboxDelivery;
 use northstar_session_core::JoinedMucMembership;
@@ -24,6 +24,35 @@ use std::{sync::Arc, time::Duration};
 
 mod room_policy;
 use self::room_policy::stanza_policy_facts;
+
+/// What became of one stanza for one occupant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MucDelivery {
+    /// The endpoint took the stanza.
+    Sent,
+    /// The endpoint did not take the stanza; a later try can succeed.
+    NotSent,
+    /// The recipient blocks the sender, or a privacy list denies the stanza.
+    Refused,
+    /// The connection is gone and no suspended session is stored for it.
+    NoRecipient,
+}
+
+impl MucDelivery {
+    fn was_sent(self) -> bool {
+        self == Self::Sent
+    }
+}
+
+impl From<bool> for MucDelivery {
+    fn from(sent: bool) -> Self {
+        if sent {
+            Self::Sent
+        } else {
+            Self::NotSent
+        }
+    }
+}
 
 pub struct MucDeliveryContext<R, C, F> {
     pub repository: R,
@@ -70,25 +99,26 @@ where
     /// owns it recoverably (SM/BOSH/suspended storage) or its socket write has
     /// completed. A successful `try_send` alone is deliberately insufficient.
     /// A federation receipt confirms durable enqueue, not deduplication of a retry.
+    /// Any other outcome than `Sent` tells whether trying again can help.
     pub async fn deliver_reserved_muc_item_with_receipt(
         &self,
         occupant: &MucOccupant,
         stanza: String,
         real_peer: Option<&str>,
         delivery: &ClusterMucOutboxDelivery,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<MucDelivery> {
         let (receipt, mut received) = tokio::sync::mpsc::unbounded_channel();
         let accepted = self
             .deliver_with_policy(occupant, stanza, (None, real_peer), Some(receipt), None)
             .await?;
-        if !accepted {
-            return Ok(false);
+        if accepted != MucDelivery::Sent {
+            return Ok(accepted);
         }
         let mut renew = tokio::time::interval(Duration::from_secs(10));
         renew.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                result = received.recv() => return Ok(result.is_some()),
+                result = received.recv() => return Ok(result.is_some().into()),
                 _ = renew.tick() => {
                     self.receipt_claim.renew_exact(delivery, Duration::from_secs(30)).await?;
                 }
@@ -105,6 +135,7 @@ where
     ) -> bool {
         self.deliver_with_policy(occupant, stanza, (None, None), receipt, write_receipt)
             .await
+            .map(MucDelivery::was_sent)
             .unwrap_or_else(|error| {
                 tracing::warn!(?error, "failed to deliver a MUC stanza");
                 false
@@ -121,6 +152,7 @@ where
     ) -> bool {
         self.deliver_with_policy(occupant, stanza, (visible_peer, real_peer), None, None)
             .await
+            .map(MucDelivery::was_sent)
             .unwrap_or_else(|error| {
                 tracing::warn!(?error, "failed to deliver a MUC stanza");
                 false
@@ -168,6 +200,7 @@ where
     ) -> anyhow::Result<bool> {
         self.deliver_with_policy(occupant, stanza, (None, None), None, None)
             .await
+            .map(MucDelivery::was_sent)
     }
 
     async fn deliver_with_policy(
@@ -177,7 +210,7 @@ where
         peers: (Option<&str>, Option<&str>),
         receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
         write_receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<MucDelivery> {
         // Installing the session gate precedes the per-room endpoint swaps.
         // Consulting it first makes that multi-entry transition atomic from
         // every delivery path's point of view and preserves one cross-room
@@ -237,7 +270,7 @@ where
                 } else if let Some(session) = &live {
                     session.room_policy_route()
                 } else {
-                    return Ok(false);
+                    return Ok(MucDelivery::NoRecipient);
                 };
                 let decisions = self
                     .repository
@@ -249,13 +282,23 @@ where
                         recipient_jid: &occupant.full_jid,
                     }])
                     .await?;
-                if !matches!(decisions.as_slice(), [decision] if decision.allows()) {
-                    return Ok(false);
+                match decisions.as_slice() {
+                    [RoomDeliveryDecision::Allow] => {}
+                    [RoomDeliveryDecision::Blocked | RoomDeliveryDecision::PrivacyDenies] => {
+                        return Ok(MucDelivery::Refused);
+                    }
+                    // Neither this process nor the database holds the session.
+                    [RoomDeliveryDecision::StaleRoute]
+                        if session_gate.is_none() && live.is_none() =>
+                    {
+                        return Ok(MucDelivery::NoRecipient);
+                    }
+                    _ => return Ok(MucDelivery::NotSent),
                 }
                 if suspended.is_none()
                     && !self.live_policy_route_is_current(&occupant.full_jid, route)
                 {
-                    return Ok(false);
+                    return Ok(MucDelivery::NotSent);
                 }
                 policy_route = Some((occupant.full_jid.as_str(), route));
             }
@@ -280,13 +323,13 @@ where
                 },
             );
             match exact {
-                None => return Ok(false),
-                Some(Some(sent)) => return sent,
+                None => return Ok(MucDelivery::NotSent),
+                Some(Some(sent)) => return sent.map(MucDelivery::from),
                 Some(None)
                     if session_gate.is_none()
                         && matches!(&occupant.endpoint, MucOccupantEndpoint::Local(_)) =>
                 {
-                    return Ok(false);
+                    return Ok(MucDelivery::NotSent);
                 }
                 Some(None) => pending.expect("MUC stanza not yet queued"),
             }
@@ -307,7 +350,7 @@ where
                 )
                 .is_none()
             {
-                return Ok(false);
+                return Ok(MucDelivery::NotSent);
             }
         }
         if let Some(suspended) = session_gate {
@@ -319,14 +362,17 @@ where
                     write_receipt,
                     policy_route,
                 )
-                .await;
+                .await
+                .map(MucDelivery::from);
         }
         match &occupant.endpoint {
             MucOccupantEndpoint::Local(sender) if write_receipt.is_some() => {
                 let receipt = write_receipt.expect("write receipt was present");
                 match sender.try_send_with_transport_write_receipt(stanza, receipt) {
-                    Ok(()) => Ok(true),
-                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => Ok(false),
+                    Ok(()) => Ok(MucDelivery::Sent),
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                        Ok(MucDelivery::NotSent)
+                    }
                     Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                         anyhow::bail!("local MUC shutdown recipient queue is full")
                     }
@@ -334,24 +380,20 @@ where
             }
             MucOccupantEndpoint::Local(sender) => match receipt {
                 Some(receipt) => match sender.try_send_with_transport_receipt(stanza, receipt) {
-                    Ok(()) => Ok(true),
-                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => Ok(false),
+                    Ok(()) => Ok(MucDelivery::Sent),
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                        Ok(MucDelivery::NotSent)
+                    }
                     Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
                         anyhow::bail!("local MUC recipient queue is full")
                     }
                 },
-                None => try_send_muc(sender, stanza),
+                None => try_send_muc(sender, stanza).map(MucDelivery::from),
             },
-            MucOccupantEndpoint::Suspended(suspended) => {
-                self.deliver_to_suspended_muc_endpoint(
-                    suspended,
-                    stanza,
-                    receipt,
-                    None,
-                    policy_route,
-                )
+            MucOccupantEndpoint::Suspended(suspended) => self
+                .deliver_to_suspended_muc_endpoint(suspended, stanza, receipt, None, policy_route)
                 .await
-            }
+                .map(MucDelivery::from),
             MucOccupantEndpoint::Federated {
                 authenticated_domain,
                 ..
@@ -369,7 +411,7 @@ where
                 if let Some(receipt) = receipt {
                     let _ = receipt.send(());
                 }
-                Ok(true)
+                Ok(MucDelivery::Sent)
             }
         }
     }

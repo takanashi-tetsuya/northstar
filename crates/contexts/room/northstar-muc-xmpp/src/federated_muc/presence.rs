@@ -90,12 +90,9 @@ async fn federated_muc_presence_owned(
         Some("unavailable" | "error")
     ) {
         if let Some((_, occupant)) = existing {
-            let exact_connection = matches!(
-                &occupant.endpoint,
-                MucOccupantEndpoint::Federated { connection_id: owner, .. }
-                    if *owner == connection_id && occupant.connection_id == connection_id
-            );
-            if !federated_endpoint_matches(&occupant, authenticated_domain) || !exact_connection {
+            // The server of the occupant may use another stream than the one
+            // the occupant joined over.
+            if !federated_endpoint_matches(&occupant, authenticated_domain) {
                 return Ok(federated_error(
                     &request.stanza,
                     from,

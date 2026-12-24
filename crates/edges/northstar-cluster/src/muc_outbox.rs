@@ -6,6 +6,7 @@ use northstar_room_application::{
 };
 
 mod render;
+use northstar_stream::muc_delivery::MucDelivery;
 use render::offline_affiliation_notice;
 
 pub(super) async fn run_muc_outbox_delivery<A: ClusterAdapters>(
@@ -73,13 +74,23 @@ pub(super) async fn run_muc_outbox_delivery<A: ClusterAdapters>(
                     }
                     Err(error) if error.is::<LostItemClaim>() => {}
                     Err(error) => {
-                        tracing::warn!(
-                            ?error,
-                            delivery_id=%delivery.delivery_id,
-                            operation_id=%delivery.operation_id,
-                            event_id=%delivery.event_id,
-                            "cluster MUC audience delivery will retry with the same stable event ID"
-                        );
+                        // An application that quits right after leaving a room
+                        // fails the first tries; that needs no operator.
+                        if recipient_is_gone_for_good(&delivery) {
+                            tracing::warn!(
+                                ?error,
+                                delivery_id=%delivery.delivery_id,
+                                operation_id=%delivery.operation_id,
+                                event_id=%delivery.event_id,
+                                "cluster MUC audience delivery will retry with the same stable event ID"
+                            );
+                        } else {
+                            tracing::debug!(
+                                ?error,
+                                delivery_id=%delivery.delivery_id,
+                                "cluster MUC audience delivery will retry"
+                            );
+                        }
                         {
                             let _database_turn = context.database_turn().await;
                             context
@@ -446,17 +457,22 @@ pub(super) async fn deliver_cluster_muc_event<A: ClusterAdapters>(
         let room_non_anonymous = context.details["non_anonymous"]
             .as_bool()
             .unwrap_or(context.room_non_anonymous);
-        endpoints
-            .recipient_from_snapshot(
-                &snapshot,
-                &room_jid,
-                room_non_anonymous,
-                northstar_room_core::stanza::muc_occupant_id(
-                    &context.occupant_id_secret,
-                    &snapshot.bare_jid,
-                ),
-            )
-            .context("immutable MUC audience has no exact live, SM or federated endpoint")?
+        let recipient = endpoints.recipient_from_snapshot(
+            &snapshot,
+            &room_jid,
+            room_non_anonymous,
+            northstar_room_core::stanza::muc_occupant_id(
+                &context.occupant_id_secret,
+                &snapshot.bare_jid,
+            ),
+        );
+        match recipient {
+            Some(recipient) => recipient,
+            None if recipient_is_gone_for_good(delivery) => return Ok(()),
+            None => {
+                anyhow::bail!("immutable MUC audience has no exact live, SM or federated endpoint")
+            }
+        }
     };
     let committed = EventRenderPolicy::from_details(&context.details);
     let original_role = if committed.is_some() || context.operation_kind == "admin_batch" {
@@ -795,19 +811,27 @@ pub(super) async fn deliver_cluster_muc_event<A: ClusterAdapters>(
         if !item_needs_transport(admission)? {
             continue;
         }
+        let outcome = worker
+            .delivery
+            .deliver_reserved_muc_item_with_receipt(
+                &recipient,
+                stanza,
+                context
+                    .target
+                    .as_ref()
+                    .map(|target| target.full_jid.as_str()),
+                delivery,
+            )
+            .await?;
+        // An item that nobody can receive, or that its recipient refuses, is
+        // finished: another try gives the same answer.
+        let finished = match outcome {
+            MucDelivery::Sent | MucDelivery::Refused => true,
+            MucDelivery::NoRecipient => recipient_is_gone_for_good(delivery),
+            MucDelivery::NotSent => false,
+        };
         anyhow::ensure!(
-            worker
-                .delivery
-                .deliver_reserved_muc_item_with_receipt(
-                    &recipient,
-                    stanza,
-                    context
-                        .target
-                        .as_ref()
-                        .map(|target| target.full_jid.as_str()),
-                    delivery,
-                )
-                .await?,
+            finished,
             "exact MUC audience transport did not reach a durable ownership/write boundary"
         );
         let completed = {
@@ -823,6 +847,13 @@ pub(super) async fn deliver_cluster_muc_event<A: ClusterAdapters>(
         );
     }
     Ok(())
+}
+
+/// A closing connection stores its resumable session a moment after it leaves
+/// the session table. Only when it is still missing several seconds later (the
+/// first two tries wait two and four seconds) has the session really ended.
+fn recipient_is_gone_for_good(delivery: &northstar_room_core::ClusterMucOutboxDelivery) -> bool {
+    delivery.attempt_count >= 3
 }
 
 #[derive(Debug)]

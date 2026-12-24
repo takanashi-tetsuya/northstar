@@ -21,13 +21,20 @@ cannot run on the same database at the same time.
    ```
 
 2. Check out the new version in the deployment directory and keep your `.env`.
+   Change the four lines in it that name 0.2.0 (`NORTHSTAR_VERSION` and the
+   three `NORTHSTAR_*_IMAGE_REF`) to the values of the new `.env.example`, or to
+   the digests of the new release. With the old lines, published images would
+   start 0.2.0 again.
 
 3. Create the secrets that 0.2.0 did not have. The script leaves existing
    secrets unchanged:
 
    ```sh
    sudo sh scripts/create-production-secrets.sh
+   sudo sh scripts/check-deployment.sh
    ```
+
+   The second command changes nothing. Repair what it reports before you go on.
 
 4. Start PostgreSQL alone and apply the migrations:
 
@@ -100,6 +107,10 @@ command if you use the published images.
 | --- | --- |
 | `STORAGE_DATABASE_URL_FILE`, `AUTH_DATABASE_URL_FILE` | New. Required when the database roles are separated; Compose sets them. |
 | `INVITATION_REQUIRED` | The default is now `true`: a new account needs an invitation. An existing `.env` that says `false` keeps open registration; one that does not name the setting now requires invitations. |
+| `SM_MAX_UNACKED_STANZAS` | The default is now `2048`. An existing `512` keeps working. |
+| `ABUSE_MESSAGE_FREE_BURST` | The default is now `240`, and an `.env` from 0.2.0 says `60`. Raise it: typing notifications and read markers count as well, and only the Web client can send more. |
+| `S2S_OUTBOX_RETRY_MAX_SECONDS`, `S2S_OUTBOX_MAX_ATTEMPTS` | The defaults are now `300` and `2500`, and an `.env` from 0.2.0 says `3600` and `200`. With the old values, messages can wait an hour after another server came back. Change both together. |
+| `SM_REQUIRE_SAME_DEVICE`, `SM_IP_BINDING` | The defaults are now `false` and `none`, and an `.env` from 0.2.0 says `true` and `subnet`. With the old values, most desktop clients cannot resume a session after a short interruption, and a phone cannot when it changes networks. |
 | `RUST_LOG` | The server's log target is `northstar_server`, no longer `rust_xmpp_server`. The default is now `info`. A filter that names single targets should include `northstar_login=warn`, which reports refused logins. |
 | `WEB_ADMIN_BIND`, `WEB_ADMIN_GATEWAY_TOKEN_FILE` | Compose sets both and publishes the administration page on `127.0.0.1:8081` of the host. Step 3 creates the token files. |
 | Values with spaces in `.env` | Need quotes, for example `SERVER_NAME="My server"`. |

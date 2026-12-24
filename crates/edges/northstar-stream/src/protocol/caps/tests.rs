@@ -483,6 +483,50 @@ fn saturated_ready_queue_is_reconstructible_from_observations() {
 }
 
 #[test]
+fn a_full_index_forgets_the_resources_of_ended_streams_first() {
+    let index = CapsResourceIndex::with_limits(3, 2);
+    let start = Instant::now();
+    let observe = |resource: &str, connection: u128, seconds: u64| {
+        let domain = resource.split(['@', '/']).nth(1).unwrap().to_owned();
+        index
+            .observe_federated(
+                resource.to_owned(),
+                uuid::Uuid::from_u128(connection),
+                domain,
+                None,
+                None,
+                start + Duration::from_secs(seconds),
+            )
+            .is_some()
+    };
+    assert!(observe("ann@one.test/a", 1, 0));
+    assert!(observe("bea@one.test/a", 1, 1));
+    // Nothing known of a server is forgotten when its stream ends.
+    index.mark_federated_stream_ended(uuid::Uuid::from_u128(1));
+    assert_eq!(index.federated_counts("one.test"), (2, 2));
+    // A new stream speaks for bea again, so ann makes room.
+    assert!(observe("bea@one.test/a", 2, 2));
+    assert!(observe("cat@one.test/a", 2, 3));
+    assert!(index.owner("ann@one.test/a").is_none());
+    assert_eq!(index.federated_counts("one.test"), (2, 2));
+    // Resources of open streams are never displaced.
+    assert!(!observe("dot@one.test/a", 2, 4));
+    assert!(observe("eve@two.test/a", 3, 5));
+    assert!(!observe("fay@three.test/a", 4, 6));
+    index.mark_federated_stream_ended(uuid::Uuid::from_u128(3));
+    assert!(observe("fay@three.test/a", 4, 7));
+    assert!(index.owner("eve@two.test/a").is_none());
+    // An unreachable server loses only what no open stream has announced.
+    index.mark_federated_stream_ended(uuid::Uuid::from_u128(2));
+    assert!(observe("bea@one.test/a", 5, 8));
+    index.remove_ended_of_domain("one.test");
+    assert!(index.owner("cat@one.test/a").is_none());
+    assert_eq!(index.federated_counts("one.test"), (2, 1));
+    index.remove_federated_resource("bea@one.test/a");
+    assert_eq!(index.federated_counts("one.test"), (1, 0));
+}
+
+#[test]
 fn federated_admission_counters_are_exact_across_replace_and_teardown() {
     let index = CapsResourceIndex::with_limits(2, 1);
     let first_connection = uuid::Uuid::new_v4();

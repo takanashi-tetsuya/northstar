@@ -242,12 +242,20 @@ pub async fn drive_authenticated_inbound<H: S2sHost>(
             },
         )
         .await;
+    let dispatch = state.s2s_outbox_dispatch_context();
+    if let Err(error) =
+        crate::outbound::retry_after_peer_returned(dispatch.service(), &dispatch.registry, &domain)
+            .await
+    {
+        tracing::warn!(peer_domain = %domain, ?error, "stanzas for a returned peer wait for their next attempt");
+    }
     let scope = crate::resume::Scope {
         local: local_domain.clone(),
         remote: domain,
         external: via_external,
         bidi: bidi_enabled,
     };
+    let revoked = disconnect.clone();
     let transport = crate::resume::Transport {
         stream: secure,
         input,
@@ -268,11 +276,21 @@ pub async fn drive_authenticated_inbound<H: S2sHost>(
     state
         .s2s_connection_registry()
         .remove_bidirectional_if_connection(&route_key, connection_id);
-    state.federated_caps_connection_closed(connection_id).await;
+    if revoked.is_cancelled() {
+        state.federated_caps_connection_closed(connection_id).await;
+    } else {
+        state.federated_caps_stream_ended(connection_id);
+    }
     state.peer_connection_closed(connection_id).await;
-    let cleanup = AssertUnwindSafe(
-        state.federated_muc_connection_closed(&authenticated_domain, connection_id),
-    )
+    let cleanup = AssertUnwindSafe(async {
+        if revoked.is_cancelled() {
+            state
+                .federated_muc_connection_closed(&authenticated_domain, connection_id)
+                .await
+        } else {
+            Ok(())
+        }
+    })
     .catch_unwind()
     .await;
     match result {
@@ -564,6 +582,10 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
                         _ => {}
                     }
                     if sm.control(state.as_ref(), &mut current.stream, &frame, false).await? { continue; }
+                    if let Some(answer) = answer_authenticated_verify(state.as_ref(), &scope, &frame) {
+                        write_xml(&mut current.stream, &answer).await?;
+                        continue;
+                    }
                     used = true;
                     if !initial_negotiation_complete {
                         initial_negotiation_complete = true;

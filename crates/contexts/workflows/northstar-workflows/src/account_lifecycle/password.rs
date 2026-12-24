@@ -21,6 +21,7 @@ pub async fn change_password_guarded_v2(
     new_password: &str,
     scram_iterations: u32,
     scram_sha1_enabled: bool,
+    stream_credential: &str,
 ) -> Result<std::result::Result<i64, GuardError>> {
     // Reserve bounded CPU capacity before borrowing a database connection.
     // Proof consumption and the credential write remain one transaction, but
@@ -53,9 +54,14 @@ pub async fn change_password_guarded_v2(
                 .await
                 .map_err(anyhow::Error::from)
                 .context("password hashing task failed")?;
-            let changed =
-                apply_password_credentials_in_tx(&mut tx, user_id, expected_auth_generation, creds)
-                    .await?;
+            let changed = change_own_password_in_tx(
+                &mut tx,
+                user_id,
+                expected_auth_generation,
+                creds,
+                stream_credential,
+            )
+            .await?;
             anyhow::ensure!(
                 changed,
                 "authenticated password-change generation became stale"

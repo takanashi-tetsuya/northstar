@@ -26,6 +26,20 @@ if [[ ! "$test_schema" =~ ^northstar_integration_it_[0-9a-f]{16}$ ]]; then
   echo "refusing an unexpected integration schema name" >&2
   exit 2
 fi
+# With the fixture of separated-roles-postgres-ci.sh the server uses the
+# production logins and grants instead of one login that owns the schema.
+role_fixture="${XMPP_TEST_ROLE_FIXTURE:-}"
+declare -a role_environment=()
+if [[ -n "$role_fixture" ]]; then
+  # shellcheck source=/dev/null
+  source "$role_fixture/roles.env"
+  unset DATABASE_ALLOW_UNSAFE_ROLE_FOR_DEVELOPMENT MIGRATOR_ALLOW_UNSAFE_ROLE_FOR_DEVELOPMENT
+  role_environment=(
+    STORAGE_DATABASE_URL="$XMPP_TEST_STORAGE_URL"
+    ADMIN_COMMAND_DATABASE_URL="$XMPP_TEST_COMMAND_URL"
+    AUTH_DATABASE_URL="$XMPP_TEST_AUTH_URL"
+  )
+fi
 runtime_dir="$(mktemp -d /tmp/northstar-integration.XXXXXX)"
 mkdir -p "$runtime_dir/logs"
 server_pid=""
@@ -47,6 +61,8 @@ test_metrics_port=""
 test_client_port=""
 test_xmpps_port=""
 declare -a fixture_listener_ports=()
+# Cheap, but not the RFC minimum; the server and the test client read it.
+export SCRAM_ITERATIONS=5000
 cleanup() {
   exit_code=$?
   trap - EXIT
@@ -67,7 +83,7 @@ cleanup() {
     echo "--- integration-server.log (last 160 lines) ---" >&2
     tail -n 160 "$runtime_dir/integration-server.log" >&2 || true
   fi
-  if (( exit_code != 0 )); then
+  if (( exit_code != 0 )) && [[ -z "$role_fixture" ]]; then
     echo "--- isolated MUC authority/outbox diagnostics (last 20 rows) ---" >&2
     PGOPTIONS="-c search_path=$test_schema" PGPASSWORD=xmpp-test-password psql \
       --host 127.0.0.1 --username xmpp_test --dbname "$test_database" \
@@ -86,10 +102,12 @@ cleanup() {
       --command "SELECT owner_id,node,item_id,octet_length(payload) AS payload_bytes,updated_at FROM pep_items WHERE node IN ('urn:xmpp:avatar:data','urn:xmpp:avatar:metadata') ORDER BY updated_at DESC LIMIT 20;" \
       >&2 || true
   fi
-  PGPASSWORD=xmpp-test-password psql \
-    --host 127.0.0.1 --username xmpp_test --dbname "$test_database" \
-    --set ON_ERROR_STOP=1 \
-    --command "DROP SCHEMA IF EXISTS \"$test_schema\" CASCADE;" >/dev/null 2>&1 || true
+  if [[ -z "$role_fixture" ]]; then
+    PGPASSWORD=xmpp-test-password psql \
+      --host 127.0.0.1 --username xmpp_test --dbname "$test_database" \
+      --set ON_ERROR_STOP=1 \
+      --command "DROP SCHEMA IF EXISTS \"$test_schema\" CASCADE;" >/dev/null 2>&1 || true
+  fi
   case "$runtime_dir" in
     /tmp/northstar-integration.*) rm -rf -- "$runtime_dir" ;;
     *) echo "refusing to remove unexpected runtime directory: $runtime_dir" >&2; exit_code=1 ;;
@@ -170,10 +188,12 @@ openssl rand -base64 -out "$runtime_dir/fast-token.secret" 48
 openssl rand -base64 -out "$runtime_dir/dummy-scram.secret" 48
 chmod 0600 "$runtime_dir/fast-token.secret" "$runtime_dir/dummy-scram.secret"
 
-PGOPTIONS="-c search_path=$test_schema" PGPASSWORD=xmpp-test-password psql \
-  --host 127.0.0.1 --username xmpp_test --dbname "$test_database" \
-  --set ON_ERROR_STOP=1 \
-  --command "CREATE SCHEMA \"$test_schema\";" >/dev/null
+if [[ -z "$role_fixture" ]]; then
+  PGOPTIONS="-c search_path=$test_schema" PGPASSWORD=xmpp-test-password psql \
+    --host 127.0.0.1 --username xmpp_test --dbname "$test_database" \
+    --set ON_ERROR_STOP=1 \
+    --command "CREATE SCHEMA \"$test_schema\";" >/dev/null
+fi
 
 cargo_args=(--locked)
 if [[ "${XMPP_TEST_OFFLINE:-true}" == "true" ]]; then
@@ -186,11 +206,22 @@ cargo build "${cargo_args[@]}"
 # This hermetic suite owns its random schema, so the dedicated xmpp_test role
 # safely serves as both migrator and runtime identity inside that schema.
 integration_database_url="postgres://xmpp_test:xmpp-test-password@127.0.0.1:${PGPORT:-5432}/$test_database?options=-csearch_path%3D$test_schema"
+integration_migrator_url="$integration_database_url"
+if [[ -n "$role_fixture" ]]; then
+  integration_database_url="$XMPP_TEST_RUNTIME_URL"
+  integration_migrator_url="$XMPP_TEST_MIGRATOR_URL"
+fi
 env \
   NORTHSTAR_DISABLE_DOTENV=true \
   XMPP_DOMAIN=localhost \
-  MIGRATOR_DATABASE_URL="$integration_database_url" \
+  MIGRATOR_DATABASE_URL="$integration_migrator_url" \
   "$target_dir/debug/northstar-server" migrate
+if [[ -n "$role_fixture" ]]; then
+  printf '%s' "$integration_migrator_url" >"$runtime_dir/migrator.url"
+  chmod 0600 "$runtime_dir/migrator.url"
+  MIGRATOR_DATABASE_URL_FILE="$runtime_dir/migrator.url" \
+    bash scripts/reconcile-database-grants.sh
+fi
 
 : >"$runtime_dir/integration-server.log"
 # Bind the relay before a server generation exists.  It publishes the only
@@ -241,7 +272,6 @@ start_server() {
     C2S_CLIENT_TRUST_ROOT_CERT_PATH="$runtime_dir/client-ca.crt" \
     OPEN_REGISTRATION=true INVITATION_REQUIRED=false \
     REQUIRE_ENCRYPTED_ARCHIVE=true \
-    SCRAM_ITERATIONS=4096 \
     SCRAM_SHA1_ENABLED=true \
     SM_REQUIRE_SAME_DEVICE=false \
     REGISTRATION_RATE_PER_HOUR=20 \
@@ -258,6 +288,7 @@ start_server() {
     LOG_DIR="$runtime_dir/logs" \
     LOG_FORMAT=json \
     RUST_LOG="${RUST_LOG:-northstar_server=info}" \
+    ${role_environment[@]+"${role_environment[@]}"} \
     "$target_dir/debug/northstar-server" >>"$runtime_dir/integration-server.log" 2>&1 &
   server_pid=$!
   fixture_wait_for_readiness "$project_dir" "$readiness_file" "$readiness_nonce" "$server_pid" || return 1
@@ -362,6 +393,28 @@ if [[ "${XMPP_TEST_ONLY_SASL:-false}" != "true" && "${XMPP_TEST_ONLY_ATOMIC_REGI
   XMPP_TEST_DOMAIN=localhost \
   XMPP_TEST_PUBLIC_URL="$integration_public_url" \
   python3 scripts/message-family-restart-wsl.py verify
+
+  # The script kills the server while its clients are connected.
+  XMPP_TEST_HOST=127.0.0.1 \
+  XMPP_TEST_HTTP_PORT="$test_http_port" \
+  XMPP_TEST_WEB_ADMIN_PORT="$test_web_admin_port" \
+  XMPP_TEST_CLIENT_PORT="$test_client_port" \
+  XMPP_TEST_XMPPS_PORT="$test_xmpps_port" \
+  XMPP_TEST_DOMAIN=localhost \
+  XMPP_TEST_PUBLIC_URL="$integration_public_url" \
+  XMPP_TEST_SERVER_PID="$server_pid" \
+  python3 scripts/crash-recovery-wsl.py prepare "$runtime_dir/crash-recovery.json"
+  wait "$server_pid" 2>/dev/null || true
+  server_pid=""
+  start_server
+  XMPP_TEST_HOST=127.0.0.1 \
+  XMPP_TEST_HTTP_PORT="$test_http_port" \
+  XMPP_TEST_WEB_ADMIN_PORT="$test_web_admin_port" \
+  XMPP_TEST_CLIENT_PORT="$test_client_port" \
+  XMPP_TEST_XMPPS_PORT="$test_xmpps_port" \
+  XMPP_TEST_DOMAIN=localhost \
+  XMPP_TEST_PUBLIC_URL="$integration_public_url" \
+  python3 scripts/crash-recovery-wsl.py verify "$runtime_dir/crash-recovery.json"
 fi
 
 if [[ "${XMPP_TEST_ONLY_SASL:-false}" == "true" ]]; then

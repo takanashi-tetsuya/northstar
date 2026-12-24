@@ -39,6 +39,16 @@ pub fn policy(action: AbuseAction, base: u64, message_free_burst: usize) -> Poli
     }
 }
 
+/// Whether a request without the required proof counts against its actor.
+///
+/// Standard XMPP clients do not know the proof of work. Their typing
+/// notifications and read markers are rated as well, so each of them would
+/// prolong the refusal and the account could not send again for hours. Such a
+/// client is held at the free burst for each window instead.
+pub fn missing_proof_is_punished(action: AbuseAction) -> bool {
+    action != AbuseAction::Message
+}
+
 /// Calculate current rate-limiting escalation step from event count and free burst.
 pub fn step_from_events(event_count: usize, free_burst: usize) -> u32 {
     let next_event = event_count.saturating_add(1);

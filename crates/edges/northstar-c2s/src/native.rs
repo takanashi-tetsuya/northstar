@@ -406,6 +406,8 @@ where
         );
         let resource_bind_deadline = session.resource_bind_deadline();
         let idle_deadline = peer_idle.close_at(session.registration_deadline());
+        let probe_at = peer_idle.probe_at();
+        let ack_overdue_at = peer_idle.ack_overdue_at(session.sm_ack_requested_at());
         tokio::select! {
             _ = actor_shutdown.cancelled() => {
                 // Process shutdown is a transport loss, not a policy revoke;
@@ -432,6 +434,20 @@ where
                     &northstar_xml_builder::stream::stream_error(StreamErrorCondition::PolicyViolation),
                 ).await;
                 return Ok(DriveOutcome::Done);
+            }
+            _ = transport_clock::sleep_until(ack_overdue_at) => {
+                // The stream stays resumable: the client may come back on another network.
+                tracing::debug!(peer_ip = %session.peer_ip(), "closed XMPP connection that left an XEP-0198 request unanswered");
+                tcp_connection_timeout(&mut io, session).await;
+                return Ok(DriveOutcome::Done);
+            }
+            _ = transport_clock::sleep_until(probe_at) => {
+                peer_idle.probe_sent();
+                if let Some(probe) = session.liveness_probe(transport_clock::Instant::now()) {
+                    if unless_cancelled(tcp_send_live(&mut io, &probe, &cancellation).await)?.is_none() {
+                        return Ok(DriveOutcome::Done);
+                    }
+                }
             }
             _ = authentication_watch.tick(), if !session.is_authenticated() => {
                 if session.unauthenticated_timed_out(transport_clock::Instant::now()) {
@@ -582,7 +598,11 @@ where
                     };
                     let xml_entity_restarted = stream_was_open && !session.is_stream_open();
                     match tcp_action::apply(&mut io, session, action, opening, &cancellation).await? {
-                        tcp_action::TcpActionDisposition::Continue => {}
+                        tcp_action::TcpActionDisposition::Continue => {
+                            if !tcp_request_sm_ack(&mut io, session, &cancellation).await? {
+                                return Ok(DriveOutcome::Done);
+                            }
+                        }
                         tcp_action::TcpActionDisposition::Close => {
                             return Ok(DriveOutcome::Done);
                         }
@@ -603,7 +623,7 @@ where
                     session.start_post_action_tasks();
                 }
             }
-            outgoing = rx.recv() => {
+            outgoing = rx.recv(), if session.sm_window_open() => {
                 let Some(outgoing) = outgoing else { return Ok(DriveOutcome::Done); };
                 let outgoing = session.csi_filter_outbound(outgoing);
                 if let Some(outgoing) = outgoing {
@@ -613,7 +633,7 @@ where
                         &outgoing,
                         !session.is_stream_open(),
                         &cancellation,
-                    ).await? {
+                    ).await? || !tcp_request_sm_ack(&mut io, session, &cancellation).await? {
                         return Ok(DriveOutcome::Done);
                     }
                 }
@@ -744,6 +764,19 @@ async fn tcp_terminate<S: AsyncWrite + Unpin, P: StreamSession>(
     .await;
 }
 
+/// Asks for the acknowledgement of what was just written, unless a request is already on the way. False once the write
+/// was stopped by a termination.
+async fn tcp_request_sm_ack<S: AsyncWrite + Unpin, P: StreamSession>(
+    io: &mut S,
+    session: &mut P,
+    cancellation: &LiveWriteCancellation<'_>,
+) -> Result<bool> {
+    let Some(request) = session.take_sm_ack_request(transport_clock::Instant::now()) else {
+        return Ok(true);
+    };
+    Ok(unless_cancelled(tcp_send_live(io, request, cancellation).await)?.is_some())
+}
+
 pub(super) async fn tcp_record_and_send<S: AsyncWrite + Unpin, P: StreamSession>(
     io: &mut S,
     session: &mut P,
@@ -857,14 +890,20 @@ async fn tcp_checkpoint_timeout<
     ) {
         return Ok(());
     }
+    tcp_connection_timeout(io, session).await;
+    Ok(())
+}
+
+/// Ends a stream with `connection-timeout`; it stays resumable. The peer may be gone, so a failed write is no error.
+async fn tcp_connection_timeout<S: AsyncWrite + Unpin, P: StreamSession>(io: &mut S, session: &P) {
     let domain = session.local_domain().to_owned();
-    tcp_fatal_error(
+    let _ = tcp_fatal_error(
         io,
         &domain,
         !session.is_stream_open(),
         &northstar_xml_builder::stream::stream_error(StreamErrorCondition::ConnectionTimeout),
     )
-    .await
+    .await;
 }
 
 pub(super) async fn tcp_internal_backend_error<S: AsyncWrite + Unpin, P: StreamSession>(

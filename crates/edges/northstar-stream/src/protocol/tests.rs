@@ -2,6 +2,7 @@ use super::*;
 use std::sync::Mutex;
 use uuid::Uuid;
 
+mod account_change_reply;
 mod attempt_disposition;
 mod bind2_metadata;
 mod deletion_outcome;
@@ -11,6 +12,7 @@ mod received_roster;
 mod repository;
 mod sasl2_failure_profile;
 mod session_entropy;
+mod sm_ack_request;
 
 use host::TestHost;
 
@@ -436,6 +438,7 @@ async fn password_change_and_removal_forward_proofless_body_commitments_and_orig
             auth_generation: 2,
         },
     );
+    session.registered_key = Some("fixture@example.test/captured".to_owned());
     for (label, payload, condition) in [
         (
             "password",

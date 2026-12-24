@@ -326,6 +326,15 @@ if [ -s "$backup_age_recipients_path" ] && [ -s "$backup_age_identity_path" ]; t
     fi
 fi
 
+# An upgrade keeps .env, so its image references may still name the old release.
+release=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+for name in NORTHSTAR_SERVER_IMAGE_REF NORTHSTAR_DATABASE_GRANTS_IMAGE_REF NORTHSTAR_BACKUP_IMAGE_REF; do
+    reference=$(sed -n "s/^$name=//p" .env | tail -n 1)
+    tag=$(printf '%s\n' "${reference%%@*}" | sed -n 's/^.*:\([0-9][0-9.]*\)$/\1/p')
+    [ -z "$tag" ] || [ "$tag" = "$release" ] \
+        || fail "$name names release $tag, but this directory contains release $release"
+done
+
 if command -v docker >/dev/null 2>&1; then
     docker compose config --quiet \
         || fail "the Compose configuration is not valid"

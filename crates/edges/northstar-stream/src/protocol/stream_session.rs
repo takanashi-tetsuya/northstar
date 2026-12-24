@@ -110,6 +110,22 @@ impl<H: SessionHost> StreamSession for ProtocolSession<H> {
         ProtocolSession::has_sm_session(self)
     }
 
+    fn take_sm_ack_request(&mut self, now: Instant) -> Option<&'static str> {
+        ProtocolSession::take_sm_ack_request(self, now)
+    }
+
+    fn sm_ack_requested_at(&self) -> Option<Instant> {
+        ProtocolSession::sm_ack_requested_at(self)
+    }
+
+    fn sm_window_open(&self) -> bool {
+        ProtocolSession::sm_window_open(self)
+    }
+
+    fn liveness_probe(&mut self, now: Instant) -> Option<String> {
+        ProtocolSession::liveness_probe(self, now)
+    }
+
     fn checkpoint_sm(&mut self) -> impl Future<Output = anyhow::Result<()>> + Send {
         ProtocolSession::checkpoint_sm(self)
     }

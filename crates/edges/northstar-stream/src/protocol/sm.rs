@@ -1,3 +1,4 @@
+pub(super) mod ack_request;
 mod claim_wait;
 mod enable;
 mod muc_replay;
@@ -63,6 +64,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                         return Ok(Action::Send(sm_failed("bad-request")));
                     }
                 };
+                self.sm.ack_request.answered();
                 if !self.acknowledge(h).await? {
                     self.sm.resume_allowed = false;
                     if let Some(id) = self.sm.db_id.take() {
@@ -122,6 +124,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         self.sm.outbound_h = 0;
         self.sm.acked_h = 0;
         self.sm.unacked.clear();
+        self.sm.ack_request = Default::default();
         self.sm.capacity = None;
     }
 }

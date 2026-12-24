@@ -94,8 +94,8 @@ pub fn compute_scram_sha1(password: &str, salt: &[u8], iterations: u32) -> (Vec<
 
 /// Select a deployment-stable dummy iteration profile for an unknown or
 /// disabled account. The caller supplies the bounded, sorted set of every
-/// live verifier cost plus the RFC floor and configured profile, so historical
-/// accounts remain plausible dummy responses rather than an enumeration bit.
+/// live verifier cost plus the configured profile, so historical accounts
+/// remain plausible dummy responses rather than an enumeration bit.
 pub fn dummy_scram_iterations(
     secret: &[u8],
     username: &str,

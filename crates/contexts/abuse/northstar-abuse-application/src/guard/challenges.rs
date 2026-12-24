@@ -369,7 +369,9 @@ impl AbuseGuard {
             return Ok(current);
         }
         let Some(proof) = proof else {
-            self.punish(action, actors, now);
+            if missing_proof_is_punished(action) {
+                self.punish(action, actors, now);
+            }
             return Err(GuardError::Required(current));
         };
         let Some((_, challenge)) = self.challenges.remove(&proof.challenge_id) else {

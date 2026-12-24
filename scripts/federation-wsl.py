@@ -345,12 +345,12 @@ def open_direct_s2s(
     return stream
 
 
-def begin_s2s(stream: socket.socket, asserted_domain: str) -> str:
+def begin_s2s(stream: socket.socket, asserted_domain: str, target: str = "localhost") -> str:
     stream.sendall(
         ("<stream:stream xmlns='jabber:server' "
          "xmlns:stream='http://etherx.jabber.org/streams' "
          "xmlns:db='jabber:server:dialback' "
-         f"from='{asserted_domain}' to='localhost' version='1.0'>").encode()
+         f"from='{asserted_domain}' to='{target}' version='1.0'>").encode()
     )
     return receive_tls_until(stream, "</stream:features>")
 
@@ -402,8 +402,10 @@ def assert_initial_s2s_error(
         stream.close()
 
 
-def authenticate_external(stream: ssl.SSLSocket, asserted_domain: str, bidi: bool = False) -> None:
-    features = begin_s2s(stream, asserted_domain)
+def authenticate_external(
+    stream: ssl.SSLSocket, asserted_domain: str, bidi: bool = False, target: str = "localhost"
+) -> None:
+    features = begin_s2s(stream, asserted_domain, target)
     fixture.check("<mechanism>EXTERNAL</mechanism>" in features, "EXTERNAL was not advertised")
     fixture.check(
         "<max-bytes>1048576</max-bytes>" in features
@@ -417,7 +419,7 @@ def authenticate_external(stream: ssl.SSLSocket, asserted_domain: str, bidi: boo
         f"<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='EXTERNAL'>{authorization}</auth>".encode()
     )
     receive_tls_until(stream, "<success")
-    authenticated_features = begin_s2s(stream, asserted_domain)
+    authenticated_features = begin_s2s(stream, asserted_domain, target)
     fixture.check(
         "<max-bytes>1048576</max-bytes>" in authenticated_features
         and "<idle-seconds>300</idle-seconds>" in authenticated_features,
@@ -692,6 +694,99 @@ def verify_s2s_outbox_acknowledgement(alice, bob) -> None:
     print("S2S outbox waits for ACK, resumes with exact bytes, consumes resume h and preserves IDs on retry")
 
 
+def verify_room_occupancy_outlives_streams(alice, bob) -> None:
+    """Servers open and close S2S streams as they need them. A member from
+    another server stays in a room until it leaves or its server says that it
+    is gone, over whichever stream."""
+    if os.environ.get("FEDERATION_TEST_EXTERNAL", "true").lower() != "true":
+        return
+    cert_dir = pathlib.Path(os.environ["FEDERATION_TEST_CERT_DIR"])
+    room = "streams-come-and-go@conference.localhost"
+    member = "bob_fed@remote.localhost/bob-federation-reconnected"
+
+    def send_over_a_stream_of_its_own(stanza: str, answer: str, target: str = "conference.localhost") -> str:
+        """`answer` reaches alice while the stream is open."""
+        stream = open_direct_s2s(
+            str(cert_dir / "federation-b.crt"),
+            str(cert_dir / "federation-b.key"),
+            server_hostname=target,
+        )
+        try:
+            authenticate_external(stream, "remote.localhost", target=target)
+            stream.sendall(stanza.encode())
+            received, _ = alice.receive_until(answer, timeout=20)
+            stream.sendall(b"</stream:stream>")
+            receive_tls_until(stream, "</stream:stream>")
+        finally:
+            stream.close()
+        return received
+
+    def everyone_receives(marker: str) -> None:
+        alice.send(
+            f"<message xmlns='jabber:client' to='{room}' type='groupchat' id='{marker}'>"
+            + fixture.omemo2_envelope(111, [("bob_fed@remote.localhost", [777])], marker)
+            + "</message>"
+        )
+        for client in (alice, bob):
+            client.receive_until(marker, timeout=20)
+
+    for kind, caps in (
+        ("", "<c xmlns='http://jabber.org/protocol/caps' hash='sha-1' node='urn:test:phone' ver='bm90IGEgcmVhbCBvbmU='/>"),
+        (" type='unavailable'", ""),
+    ):
+        seen = send_over_a_stream_of_its_own(
+            f"<presence xmlns='jabber:server'{kind} from='bob_fed@remote.localhost/phone' to='alice_fed@localhost'>"
+            f"{caps}</presence>",
+            "bob_fed@remote.localhost/phone",
+            target="localhost",
+        )
+        fixture.check(kind in seen, f"presence over another stream was not delivered as sent: {seen}")
+
+    alice.send(
+        f"<presence xmlns='jabber:client' to='{room}/Host'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+    )
+    alice.receive_until("code='110'", timeout=20)
+    alice.send(
+        f"<iq xmlns='jabber:client' type='set' id='streams-room' to='{room}'>"
+        "<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'/></query></iq>"
+    )
+    alice.receive_until("streams-room", timeout=20)
+    join = (
+        f"<presence xmlns='jabber:server' from='{member}' to='{room}/Guest'>"
+        "<x xmlns='http://jabber.org/protocol/muc'/></presence>"
+    )
+    departed = f"from='{room}/Guest'"
+    send_over_a_stream_of_its_own(join, departed)
+    everyone_receives("after-the-stream-of-the-join")
+    renamed = send_over_a_stream_of_its_own(join.replace("/Guest'", "/Visitor'"), "code='303'")
+    fixture.check(
+        departed in renamed and "nick='Visitor'" in renamed,
+        f"a member could not change its nickname over another stream: {renamed}",
+    )
+    everyone_receives("after-the-stream-of-the-new-nickname")
+    left = send_over_a_stream_of_its_own(
+        f"<presence xmlns='jabber:server' type='unavailable' from='{member}' to='{room}/Visitor'/>",
+        f"from='{room}/Visitor'",
+    )
+    fixture.check(
+        "type='unavailable'" in left and "code='333'" not in left,
+        f"a member could not leave the room over another stream: {left}",
+    )
+    send_over_a_stream_of_its_own(join, departed)
+    everyone_receives("after-the-stream-of-the-second-join")
+    gone = send_over_a_stream_of_its_own(
+        f"<message xmlns='jabber:server' type='error' from='{member}' to='{room}/Host' id='gone'>"
+        "<error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>",
+        departed,
+    )
+    fixture.check(
+        "type='unavailable'" in gone and "code='333'" in gone,
+        f"a member that its server does not know any more stayed in the room: {gone}",
+    )
+    bob.receive_until("code='333'", timeout=20)
+    print("presence and room members of another server do not depend on its S2S streams")
+
+
 def verify_s2s_stream_management() -> None:
     if os.environ.get("FEDERATION_TEST_EXTERNAL", "true").lower() != "true":
         return
@@ -857,8 +952,28 @@ def verify_s2s_authentication_boundaries() -> None:
         stream.sendall(
             ("<db:result from='remote.localhost' to='localhost'>" + "0" * 64 + "</db:result>").encode()
         )
-        response = receive_tls_until(stream, "</stream:stream>")
-        fixture.check("<not-authorized" in response, "valid certificate was allowed to downgrade")
+        response = receive_tls_until(stream, "type='invalid'")
+        fixture.check(
+            "<db:result" in response,
+            f"a forged Dialback key was not refused beside a valid certificate: {response!r}",
+        )
+    finally:
+        stream.close()
+
+    # ejabberd authenticates with EXTERNAL before it asks about a Dialback key,
+    # and uses the prefix of its stream header.
+    stream = open_direct_s2s(certificate, key)
+    try:
+        authenticate_external(stream, "remote.localhost")
+        stream.sendall(
+            ("<db:verify from='remote.localhost' to='localhost' id='stream-1'>" + "0" * 64
+             + "</db:verify>").encode()
+        )
+        response = receive_tls_until(stream, "type='invalid'")
+        fixture.check(
+            "<db:verify" in response and "id='stream-1'" in response,
+            f"an authenticated peer got no answer about a Dialback key: {response!r}",
+        )
     finally:
         stream.close()
 
@@ -2229,6 +2344,7 @@ def run(server_pids: tuple[int, ...] = ()) -> None:
         and "FEDERATED-PLAINTEXT-LEAK" not in offline,
         "federated encrypted offline storage leaked plaintext or lost ciphertext",
     )
+    verify_room_occupancy_outlives_streams(alice, bob)
 
     bob.close()
     alice.close()

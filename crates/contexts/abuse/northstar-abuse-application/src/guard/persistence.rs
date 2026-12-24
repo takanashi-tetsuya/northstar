@@ -500,10 +500,13 @@ impl AbuseGuard {
                     persist_states: true,
                 });
             }
-            punish_db_states(states, &shared_signals, now, &self.config);
+            let punished = missing_proof_is_punished(action);
+            if punished {
+                punish_db_states(states, &shared_signals, now, &self.config);
+            }
             return Ok(VerificationDecision {
                 outcome: Err(GuardError::Required(current)),
-                persist_states: true,
+                persist_states: punished,
             });
         };
         let Some(challenge) = challenge else {

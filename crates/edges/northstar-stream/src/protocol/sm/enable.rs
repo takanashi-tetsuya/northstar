@@ -33,8 +33,8 @@ impl<H: SessionHost> ProtocolSession<H> {
         // standard way to prove device continuity.  Under the strict policy,
         // negotiate ordinary stream management for an unidentifiable legacy
         // client instead of issuing a bearer that the claim authority must
-        // later reject.  Operators can explicitly disable the policy when
-        // legacy resumption is an intended compatibility boundary.
+        // later reject.  The policy is off by default: most desktop clients
+        // still use legacy SASL and need resumption as much as the others.
         let resume = resumability_allowed(
             resume,
             self.sm_runtime_policy.session.require_same_device,
@@ -46,6 +46,7 @@ impl<H: SessionHost> ProtocolSession<H> {
         self.sm.outbound_h = 0;
         self.sm.acked_h = 0;
         self.sm.unacked.clear();
+        self.sm.ack_request = Default::default();
         self.sm.db_id = None;
 
         let Some(user) = self.authenticated.as_ref() else {

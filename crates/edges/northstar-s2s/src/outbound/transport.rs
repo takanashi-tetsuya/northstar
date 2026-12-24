@@ -32,10 +32,9 @@ pub async fn authenticate_transport<H: S2sHost>(
     let (mut secure, mut opening, mut features, mut input, peer_certificates, tls_generation) =
         connect_secure_stream_from(state.as_ref(), source_domain, target_domain).await?;
     let mut peer_limits = advertised_stream_limits(&features).unwrap_or_default();
-    let external = state.s2s_sasl_external_enabled() && sasl_external_advertised(&features);
-    let bidi_enabled;
+    let mut external = state.s2s_sasl_external_enabled() && sasl_external_advertised(&features);
+    let bidi_enabled = request_bidi_if_advertised(&mut secure, &features).await?;
     if external {
-        bidi_enabled = request_bidi_if_advertised(&mut secure, &features).await?;
         let authorization = STANDARD.encode(source_domain.as_bytes());
         write_xml(
             &mut secure,
@@ -55,15 +54,22 @@ pub async fn authenticate_transport<H: S2sHost>(
             features = timed_read_frame(&mut secure, &mut input).await?;
             peer_limits = advertised_stream_limits(&features).unwrap_or_default();
             validate_stream_identity(source_domain, target_domain, &opening)?;
+        } else if sasl_failure(&success) && state.s2s_dialback_enabled() && advertised(&features) {
+            // Some servers offer EXTERNAL to everybody and then refuse a
+            // certificate without `clientAuth`, which public certification
+            // authorities no longer issue. How the peer authenticates this
+            // server is its decision, and its own identity was verified
+            // during the TLS handshake, so Dialback takes nothing away here.
+            tracing::debug!(
+                target_domain,
+                "remote server refused SASL EXTERNAL; continuing with Dialback"
+            );
+            external = false;
         } else {
-            // Once a PKIX-authenticated peer advertises EXTERNAL, falling
-            // back to Dialback after rejection would permit an active
-            // downgrade. Dialback remains available only when EXTERNAL was
-            // not advertised in the first place.
             anyhow::bail!("remote server rejected SASL EXTERNAL");
         }
-    } else {
-        bidi_enabled = request_bidi_if_advertised(&mut secure, &features).await?;
+    }
+    if !external {
         authenticate_dialback_outbound(
             state.as_ref(),
             source_domain,
@@ -408,6 +414,14 @@ pub fn sasl_external_advertised(feature_xml: &str) -> bool {
                             && mechanism.text() == Some("EXTERNAL")
                     })
             })
+    })
+}
+
+/// Whether the peer answered SASL with a `failure` that leaves the stream open.
+pub fn sasl_failure(raw: &str) -> bool {
+    Document::parse(raw).is_ok_and(|document| {
+        let root = document.root_element().tag_name();
+        root.name() == "failure" && root.namespace() == Some("urn:ietf:params:xml:ns:xmpp-sasl")
     })
 }
 

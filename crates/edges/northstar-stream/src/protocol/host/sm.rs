@@ -62,6 +62,12 @@ pub trait SessionSmHost: Send + Sync + 'static {
         sm_session_id: uuid::Uuid,
         cancel_live_route: bool,
     ) -> Option<tokio::sync::watch::Receiver<bool>>;
+    /// See `LocalSessionTable::replace_bound_route`.
+    fn replace_bound_route(
+        &self,
+        key: &str,
+        user_id: uuid::Uuid,
+    ) -> Option<tokio::sync::watch::Receiver<bool>>;
     /// See `LocalSessionTable::sm_presence_epoch`.
     fn sm_presence_epoch(&self, key: &str) -> Option<SmPresenceEpoch>;
     /// See `ServerNode::sm_session_policy`.

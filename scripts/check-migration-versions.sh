@@ -4392,6 +4392,56 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$admin_password_reset_migration")" -ne 1 ] 
 fi
 echo "migration 0255 lets an administrator reset the password of another account"
 
+# Migration 0256 lets a live stream change the password of its own account.
+# The credential write of 0108 stays closed to the runtime.
+own_password_change_migration="migrations/0256_own_password_change.sql"
+for required_fragment in \
+    'PERFORM northstar_stream_account_require(requested_id, NULL, presented_credential);' \
+    'RETURN northstar_user_change_password_stream(' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$own_password_change_migration"; then
+        echo "migration 0256 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$own_password_change_migration")" -ne 1 ] \
+    || grep -q '^ALTER TABLE \|^CREATE TABLE \|^CREATE OR REPLACE \|^DROP ' "$own_password_change_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$own_password_change_migration"; then
+    echo "migration 0256 must only add the password change of a live stream" >&2
+    exit 1
+fi
+echo "migration 0256 lets a live stream change the password of its own account"
+
+# Migration 0257 ends the session leases of a stopped process. It keeps the
+# rows, so the recovery rules of 0157 still decide about each stream.
+abandoned_leases_migration="migrations/0257_abandoned_session_leases.sql"
+for required_fragment in \
+    'CREATE FUNCTION northstar_session_end_abandoned_leases()' \
+    'SET lease_until = pg_catalog.clock_timestamp(),' \
+    'WHERE lease.lease_until > pg_catalog.clock_timestamp();' \
+    'SET live_lease_until = LEAST(stream.live_lease_until, pg_catalog.clock_timestamp()),' \
+    'CREATE FUNCTION northstar_cluster_muc_occupancy_end_abandoned()' \
+    "WHERE occupancy.state = 'active'" \
+    'AND occupancy.sm_session_id IS NULL' \
+    'CREATE FUNCTION northstar_s2s_outbox_end_abandoned_claims()' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$abandoned_leases_migration"; then
+        echo "migration 0257 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE FUNCTION ' "$abandoned_leases_migration")" -ne 3 ] \
+    || grep -q '^CREATE TABLE \|^CREATE OR REPLACE \|^DROP \|^ALTER TABLE \|DELETE FROM' "$abandoned_leases_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$abandoned_leases_migration"; then
+    echo "migration 0257 must only add the end of abandoned leases" >&2
+    exit 1
+fi
+echo "migration 0257 ends the session leases of a stopped process"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import hashlib
 import hmac
 import html
@@ -1730,7 +1731,10 @@ def tcp_sm_cross_transport_resume_conformance() -> None:
                 f"{source_name} did not produce the reply to be replayed: {reply!r}",
             )
             original.sendall(b"<r xmlns='urn:xmpp:sm:3'/>")
-            handled = read_until(original, b"/>")
+            # The server asks for an acknowledgement of its reply as well.
+            handled = read_until(original, b"<a xmlns='urn:xmpp:sm:3'")
+            if b"/>" not in handled.partition(b"<a ")[2]:
+                handled += read_until(original, b"/>")
             check(
                 b"<a xmlns='urn:xmpp:sm:3' h='1'/>" in handled,
                 f"{source_name} did not count the pending IQ: {handled!r}",
@@ -1768,7 +1772,7 @@ def tcp_sm_cross_transport_resume_conformance() -> None:
             resumed.sendall(b"<a xmlns='urn:xmpp:sm:3' h='1'/>")
             resumed.sendall(b"<r xmlns='urn:xmpp:sm:3'/>")
             check(
-                b"<a xmlns='urn:xmpp:sm:3'" in read_until(resumed, b"/>"),
+                b"<a xmlns='urn:xmpp:sm:3'" in read_until(resumed, b"<a xmlns='urn:xmpp:sm:3'"),
                 f"{source_name} did not process the resumed acknowledgement",
             )
         finally:
@@ -2005,12 +2009,12 @@ def tcp_sasl_core_conformance() -> None:
     # Unknown and disabled users both complete the full server-first/final
     # exchange with account- and family-specific dummy material. Their public
     # round-trip count, salt/iteration syntax and terminal condition remain
-    # indistinguishable. Iteration *values* are deliberately selected by a
-    # deployment-keyed account mapping from every live profile, so two
-    # different usernames need not receive the same value. Requiring equality
-    # here made the fixture depend on the random dummy-SCRAM secret. Corrupt
-    # stored verifiers are tested separately as a temporary backend failure in
-    # the random-schema database suite.
+    # indistinguishable. A deployment-keyed mapping selects the iteration
+    # count from those of the stored verifiers. Every account of this fixture
+    # has the configured one, which is not the RFC minimum, so another count
+    # would tell that the name is unknown. Corrupt stored verifiers are tested
+    # separately as a temporary backend failure in the random-schema database
+    # suite.
     status, admin_login = admin_api(
         "POST", "/api/v1/login", {"username": ADMIN, "password": ADMIN_PASSWORD}
     )
@@ -2037,8 +2041,7 @@ def tcp_sasl_core_conformance() -> None:
             and len(base64.b64decode(unknown_shape["s"]))
             == len(base64.b64decode(disabled_shape["s"]))
             == 32
-            and 4096 <= int(unknown_shape["i"]) <= 10_000_000
-            and 4096 <= int(disabled_shape["i"]) <= 10_000_000
+            and unknown_shape["i"] == disabled_shape["i"] == os.environ["SCRAM_ITERATIONS"]
             and unknown_shape["s"] != disabled_shape["s"],
             "unknown and disabled SCRAM server-first wire shapes diverged, used an invalid cost, or reused one salt",
         )
@@ -3496,6 +3499,28 @@ def run() -> None:
         and "26214400" in upload_disco,
         "HTTP Upload discovery was incomplete",
     )
+    alice.send(
+        f"<iq xmlns='jabber:client' type='get' id='services' to='{DOMAIN}'>"
+        "<query xmlns='http://jabber.org/protocol/disco#items'/></iq>"
+    )
+    services, _ = alice.receive_until("services")
+    services = re.findall(r"<item jid='([^']*)'", services)
+    check(f"upload.{DOMAIN}" in services, f"the upload service is not listed: {services}")
+    for service in (DOMAIN, f"{ALICE}@{DOMAIN}", *services):
+        alice.send(
+            f"<iq xmlns='jabber:client' type='get' id='features-{service}' to='{service}'>"
+            "<query xmlns='http://jabber.org/protocol/disco#info'/></iq>"
+        )
+        answer, _ = alice.receive_until(f"features-{service}")
+        features = re.findall(r"<feature var='([^']*)'", answer)
+        check(
+            features and len(features) == len(set(features)),
+            f"{service} names a feature twice: {sorted(features)}",
+        )
+        check(
+            ("urn:xmpp:http:upload:0" in features) == (service == f"upload.{DOMAIN}"),
+            f"{service} is wrong about the upload service",
+        )
     for upload_id, request, expected_error in [
         (
             "upload-zero",
@@ -3547,12 +3572,41 @@ def run() -> None:
     assert_public_url(get_match.group(1), "/uploads/", "HTTP Upload GET slot")
     put_path = re.sub(r"^https?://[^/]+", "", put_match.group(1))
     get_path = re.sub(r"^https?://[^/]+", "", get_match.group(1))
+    check(
+        get_path.endswith("/cipher.bin"),
+        f"HTTP Upload address does not end with the file name: {get_path}",
+    )
     status, _, _ = put_upload_when_ready(
         put_path,
         upload_body,
         {"Authorization": f"Bearer {put_match.group(2)}", "Content-Type": "application/octet-stream"},
     )
     check(status == 201, f"HTTP Upload PUT failed with {status}")
+    # Applications send several files at once and do not repeat a refused one.
+    parallel_puts = []
+    for index in range(6):
+        slot = request_upload_slot_when_ready(
+            alice,
+            f"upload-parallel-{index}",
+            f"<request xmlns='urn:xmpp:http:upload:0' filename='p{index}.bin' size='{len(upload_body)}' content-type='application/octet-stream'/>",
+        )
+        parallel = re.search(r"<put url='https?://[^/']+([^']+)'>.*?Bearer ([A-Za-z0-9]+)", slot)
+        check(parallel is not None, f"invalid HTTP Upload slot: {slot}")
+        parallel_puts.append(parallel.groups())
+    with concurrent.futures.ThreadPoolExecutor(len(parallel_puts)) as executor:
+        parallel_statuses = list(executor.map(
+            lambda put: raw_http(
+                "PUT",
+                put[0],
+                upload_body,
+                {"Authorization": f"Bearer {put[1]}", "Content-Type": "application/octet-stream"},
+            )[0],
+            parallel_puts,
+        ))
+    check(
+        parallel_statuses == [201] * len(parallel_puts),
+        f"files sent at the same time refused each other: {parallel_statuses}",
+    )
     status, download_headers, downloaded = raw_http("GET", get_path)
     check(
         status == 200

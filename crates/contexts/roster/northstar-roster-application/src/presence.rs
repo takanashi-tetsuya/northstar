@@ -70,6 +70,10 @@ pub struct LocalSubscriptionTransition {
     pub actor_change: Option<RosterChange>,
     pub target_change: Option<RosterChange>,
     pub pending_created_at_micros: Option<i64>,
+    /// The target lost its view of the actor's presence.
+    pub withdraw_actor: bool,
+    /// The actor lost its view of the target's presence.
+    pub withdraw_target: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -78,6 +82,8 @@ pub struct RemoteSubscriptionTransition {
     pub subscription: String,
     pub change: Option<RosterChange>,
     pub routed: bool,
+    /// The contact lost its view of the account's presence.
+    pub send_unavailable: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]

@@ -17,6 +17,9 @@ const MAX_CRLS: usize = 64;
 enum PeerRole {
     Server,
     Client,
+    /// The server that opened a federation stream. It presents the
+    /// certificate of its domain as a TLS client.
+    FederationInitiator,
 }
 
 /// Result of re-evaluating an already authenticated peer against a newly
@@ -35,7 +38,7 @@ impl PeerRole {
     fn key_usage(self) -> KeyUsage {
         match self {
             Self::Server => KeyUsage::server_auth(),
-            Self::Client => KeyUsage::client_auth(),
+            Self::Client | Self::FederationInitiator => KeyUsage::client_auth(),
         }
     }
 }
@@ -140,9 +143,8 @@ impl CrlSet {
     }
 
     /// Apply the same fail-closed CRL policy to a certificate presented by a
-    /// TLS client. This is used by inbound S2S SASL EXTERNAL (and, when the
-    /// operator enables it, C2S EXTERNAL); validating a client credential as
-    /// `serverAuth` would silently bypass its EKU boundary.
+    /// TLS client, for example with C2S EXTERNAL. Validating the credential
+    /// of a person as `serverAuth` would silently bypass its EKU boundary.
     pub fn verify_client_chain(
         &self,
         end_entity: &CertificateDer<'_>,
@@ -160,6 +162,45 @@ impl CrlSet {
             PeerRole::Client,
         )
         .with_context(|| "client certificate path, EKU, or fail-closed CRL validation failed")
+    }
+
+    /// The same policy for the server that opened a federation stream; see
+    /// [`verify_federation_initiator`].
+    pub fn verify_federation_initiator_chain(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        roots: &RootCertStore,
+        now: UnixTime,
+        algorithms: &[&dyn SignatureVerificationAlgorithm],
+    ) -> Result<()> {
+        self.verify_chain_result(
+            end_entity,
+            intermediates,
+            roots,
+            now,
+            algorithms,
+            PeerRole::FederationInitiator,
+        )
+        .with_context(|| "federation certificate path, EKU, or fail-closed CRL validation failed")
+    }
+
+    pub fn recheck_federation_initiator_chain(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        roots: &RootCertStore,
+        now: UnixTime,
+        algorithms: &[&dyn SignatureVerificationAlgorithm],
+    ) -> RevocationRecheck {
+        Self::classify(self.verify_chain_result(
+            end_entity,
+            intermediates,
+            roots,
+            now,
+            algorithms,
+            PeerRole::FederationInitiator,
+        ))
     }
 
     pub fn recheck_server_chain(
@@ -221,22 +262,24 @@ impl CrlSet {
     ) -> std::result::Result<(), webpki::Error> {
         let end_entity = EndEntityCert::try_from(end_entity)?;
         let crls = self.parsed.iter().collect::<Vec<_>>();
-        let revocation = RevocationOptionsBuilder::new(&crls)
-            .expect("CrlSet construction rejects an empty CRL bundle")
-            .with_depth(RevocationCheckDepth::Chain)
-            .with_status_policy(UnknownStatusPolicy::Deny)
-            .with_expiration_policy(ExpirationPolicy::Enforce)
-            .build();
-        end_entity.verify_for_usage(
-            algorithms,
-            &roots.roots,
-            intermediates,
-            now,
-            peer_role.key_usage(),
-            Some(revocation),
-            None,
-        )?;
-        Ok(())
+        verify_for_role(peer_role, |usage| {
+            let revocation = RevocationOptionsBuilder::new(&crls)
+                .expect("CrlSet construction rejects an empty CRL bundle")
+                .with_depth(RevocationCheckDepth::Chain)
+                .with_status_policy(UnknownStatusPolicy::Deny)
+                .with_expiration_policy(ExpirationPolicy::Enforce)
+                .build();
+            end_entity.verify_for_usage(
+                algorithms,
+                &roots.roots,
+                intermediates,
+                now,
+                usage,
+                Some(revocation),
+                None,
+            )?;
+            Ok(())
+        })
     }
 
     /// rustls' stock client-certificate verifier accepts the encoded CRLs
@@ -245,6 +288,48 @@ impl CrlSet {
     /// cannot accidentally use different revocation snapshots.
     pub fn encoded(&self) -> Vec<CertificateRevocationListDer<'static>> {
         self.encoded.clone()
+    }
+}
+
+/// Validates the certificate path of the server that opened a federation
+/// stream, without revocation data. A certificate for `clientAuth` or for
+/// `serverAuth` is accepted: public certification authorities issue
+/// certificates for `serverAuth` alone, and the caller compares the domain of
+/// the certificate with the asserted XMPP domain in either case.
+pub fn verify_federation_initiator(
+    end_entity: &CertificateDer<'_>,
+    intermediates: &[CertificateDer<'_>],
+    roots: &RootCertStore,
+    now: UnixTime,
+    algorithms: &[&dyn SignatureVerificationAlgorithm],
+) -> std::result::Result<(), webpki::Error> {
+    let end_entity = EndEntityCert::try_from(end_entity)?;
+    verify_for_role(PeerRole::FederationInitiator, |usage| {
+        end_entity.verify_for_usage(
+            algorithms,
+            &roots.roots,
+            intermediates,
+            now,
+            usage,
+            None,
+            None,
+        )?;
+        Ok(())
+    })
+}
+
+/// Runs `verify` with the key usage of the role. For a federation initiator a
+/// certificate that only lacks `clientAuth` is validated again, completely, as
+/// a server certificate.
+fn verify_for_role(
+    role: PeerRole,
+    verify: impl Fn(KeyUsage) -> std::result::Result<(), webpki::Error>,
+) -> std::result::Result<(), webpki::Error> {
+    match (role, verify(role.key_usage())) {
+        (PeerRole::FederationInitiator, Err(webpki::Error::RequiredEkuNotFoundContext(_))) => {
+            verify(KeyUsage::server_auth())
+        }
+        (_, result) => result,
     }
 }
 
@@ -326,7 +411,14 @@ mod tests {
             "client" => {
                 crls.verify_client_chain(&leaf, &[], &roots, UnixTime::now(), algorithms.all)
             }
-            _ => panic!("TEST_CRL_ROLE must be server or client"),
+            "federation" => crls.verify_federation_initiator_chain(
+                &leaf,
+                &[],
+                &roots,
+                UnixTime::now(),
+                algorithms.all,
+            ),
+            _ => panic!("TEST_CRL_ROLE must be server, client or federation"),
         };
         assert_eq!(
             result.is_ok(),

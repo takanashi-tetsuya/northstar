@@ -69,6 +69,7 @@ fn join_presence_renders_committed_policy_not_the_preclaim_snapshot() {
     };
     let projection = MucJoinProjection {
         actor,
+        replaced: None,
         occupant_id: "committed".to_owned(),
         non_anonymous: false,
         logging_enabled: true,

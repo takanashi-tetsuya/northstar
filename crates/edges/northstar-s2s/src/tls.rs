@@ -283,7 +283,8 @@ pub fn host_meta_https_client_config(
     Ok(Arc::new(config))
 }
 
-/// Validate only the certification path and client-auth usage. This is kept
+/// Validate only the certification path and key usage of the server that
+/// opened a stream (`verify_federation_initiator`). This is kept
 /// separate from XMPP identity matching so callers cannot accidentally treat
 /// an SRV target hostname as the authenticated XMPP domain.
 pub fn verify_peer_certificate_chain(
@@ -298,7 +299,7 @@ pub fn verify_peer_certificate_chain(
         .signature_verification_algorithms;
     if let Some(crls) = &material.crls {
         return Ok(crls
-            .verify_client_chain(
+            .verify_federation_initiator_chain(
                 end_entity,
                 &certificates[1..],
                 &material.roots,
@@ -307,19 +308,14 @@ pub fn verify_peer_certificate_chain(
             )
             .is_ok());
     }
-    let end_entity = webpki::EndEntityCert::try_from(end_entity)
-        .context("could not parse federation end-entity certificate")?;
-    Ok(end_entity
-        .verify_for_usage(
-            algorithms.all,
-            &material.roots.roots,
-            &certificates[1..],
-            UnixTime::now(),
-            webpki::KeyUsage::client_auth(),
-            None,
-            None,
-        )
-        .is_ok())
+    Ok(northstar_security::crl::verify_federation_initiator(
+        end_entity,
+        &certificates[1..],
+        &material.roots,
+        UnixTime::now(),
+        algorithms.all,
+    )
+    .is_ok())
 }
 
 /// Match the XMPP reference domain against the leaf certificate SANs using

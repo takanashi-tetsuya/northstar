@@ -152,6 +152,15 @@ jobs:
       - name: Build all workspace binaries
         run: cargo build --workspace --bins --locked
 
+      # The release workflow builds the Windows package with MSVC. This check
+      # finds code that does not compile for Windows before a release.
+      - name: Check the server for Windows
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gcc-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+          cargo check --target x86_64-pc-windows-gnu --bin northstar-server --locked
+
   rust-quality:
     name: Rust quality gates
     runs-on: ubuntu-latest
@@ -705,6 +714,21 @@ jobs:
       - name: Stop loopback-only PostgreSQL fixture
         if: always()
         run: bash scripts/loopback-postgres-ci.sh stop
+
+      # The fixture above has one login that owns the schema. A deployment has
+      # a login for each capability, which may do much less.
+      - name: Run protocol integration with the production database logins
+        env:
+          XMPP_TEST_SYSTEM_TOOLCHAIN: "true"
+          XMPP_TEST_OFFLINE: "false"
+          XMPP_TEST_ROLE_FIXTURE: ${{ runner.temp }}/northstar-roles
+        run: |
+          bash scripts/separated-roles-postgres-ci.sh start "$XMPP_TEST_ROLE_FIXTURE"
+          bash scripts/github-ci-run.sh "Protocol integration, production logins" bash scripts/integration-wsl.sh
+
+      - name: Stop PostgreSQL with the production database logins
+        if: always()
+        run: bash scripts/separated-roles-postgres-ci.sh stop "$RUNNER_TEMP/northstar-roles"
 
   production-envelope:
     name: 1,000-session production envelope

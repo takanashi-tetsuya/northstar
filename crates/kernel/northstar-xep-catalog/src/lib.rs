@@ -182,6 +182,11 @@ impl ExtensionRuntime {
                         | northstar_xep_0059::NAMESPACE
                         | northstar_xep_0184::NAMESPACE
                         | northstar_xep_0359::NAMESPACE
+                        // Named only while an external service is configured.
+                        | northstar_xep_0215::NAMESPACE
+                        // Only the upload service answers slot requests. An
+                        // application may ask the first entity that has it.
+                        | northstar_xep_0363::NAMESPACE
                 ) && !feature.starts_with("http://jabber.org/protocol/pubsub")
                     && !feature.starts_with("http://jabber.org/protocol/muc")
                     && !feature.starts_with("muc_")

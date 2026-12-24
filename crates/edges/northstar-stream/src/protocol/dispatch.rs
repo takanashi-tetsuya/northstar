@@ -356,18 +356,32 @@ impl<H: SessionHost> ProtocolSession<H> {
             action
         };
         if counted && self.sm.enabled {
-            self.sm.inbound_h = self.sm.inbound_h.wrapping_add(1);
-            self.enter_frame_stage(Stage::SmCheckpoint);
-            // The stanza is counted now. Should the frame budget end while
-            // the checkpoint is written, the transport still sends this
-            // reply before it closes the stream (C11-05).
-            self.checkpoint_reply = Some(action);
-            let checkpoint = self.checkpoint_sm().await;
-            let action = self.checkpoint_reply.take();
-            checkpoint?;
-            return action.context("the SM checkpoint reply was taken during the checkpoint");
+            return self.count_handled_stanza(action).await;
         }
         Ok(action)
+    }
+
+    /// Counts a handled stanza for XEP-0198 and writes the checkpoint before
+    /// its reply is sent.
+    pub(super) async fn count_handled_stanza(&mut self, action: Action) -> Result<Action> {
+        self.sm.inbound_h = self.sm.inbound_h.wrapping_add(1);
+        // This action ends the stream and forbids its resumption, so nobody
+        // reads the counters again. A password change or an account removal
+        // has also deleted the durable session already: writing the
+        // checkpoint would fail and replace the result of the request by an
+        // internal error.
+        if matches!(action, Action::SendManyAndClose(_)) {
+            return Ok(action);
+        }
+        self.enter_frame_stage(Stage::SmCheckpoint);
+        // The stanza is counted now. Should the frame budget end while the
+        // checkpoint is written, the transport still sends this reply before
+        // it closes the stream (C11-05).
+        self.checkpoint_reply = Some(action);
+        let checkpoint = self.checkpoint_sm().await;
+        let action = self.checkpoint_reply.take();
+        checkpoint?;
+        action.context("the SM checkpoint reply was taken during the checkpoint")
     }
 
     pub(crate) async fn iq(&mut self, root: Node<'_, '_>, raw: &str) -> Result<Action> {

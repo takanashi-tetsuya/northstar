@@ -53,6 +53,8 @@ if [[ "$group" == service ]]; then
     session::sm_service::sm_activation_and_privacy_selection_commit_or_roll_back_together
   run_exact_ignored \
     session::sm_service::resumable_binding_lease_transfers_only_after_transport_publication
+  run_exact_ignored \
+    session::sm_service::sessions_of_a_stopped_process_can_be_resumed_or_bound_again_at_once
   exit 0
 fi
 

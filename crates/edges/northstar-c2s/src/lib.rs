@@ -28,6 +28,9 @@ use northstar_telemetry::metrics::C2sBackpressureTelemetry;
 use std::{panic::AssertUnwindSafe, time::Duration};
 
 const XMPP_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a client may leave an XEP-0198 `<r/>` unanswered without sending anything else. Its connection is then
+/// dead: the stream closes resumable, so stored messages reach another device or a push service instead of waiting.
+const SM_ACK_TIMEOUT: Duration = Duration::from_secs(60);
 /// Pause of a client listener after `accept` ran out of descriptors, buffers or memory.
 const CLIENT_ACCEPT_RESOURCE_BACKOFF: Duration = Duration::from_secs(1);
 const WEBSOCKET_TERMINAL_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -45,6 +48,8 @@ struct PeerIdleTracker {
     limits: StreamLimits,
     authenticated: bool,
     deadline: Instant,
+    last_traffic: Instant,
+    probed: bool,
 }
 
 impl PeerIdleTracker {
@@ -53,6 +58,8 @@ impl PeerIdleTracker {
             limits,
             authenticated,
             deadline: now + limits.idle_timeout(authenticated),
+            last_traffic: now,
+            probed: false,
         }
     }
 
@@ -66,6 +73,24 @@ impl PeerIdleTracker {
     fn note_peer_traffic(&mut self, authenticated: bool, now: Instant) {
         self.authenticated = authenticated;
         self.deadline = now + self.limits.idle_timeout(authenticated);
+        self.last_traffic = now;
+        self.probed = false;
+    }
+
+    /// When to ask a silent client whether it is still there: halfway to the idle limit, once per silence.
+    fn probe_at(&self) -> Option<Instant> {
+        (self.authenticated && !self.probed)
+            .then(|| self.last_traffic + self.limits.idle_timeout(true) / 2)
+    }
+
+    fn probe_sent(&mut self) {
+        self.probed = true;
+    }
+
+    /// When an `<r/>` that is still unanswered proves the connection dead. Any byte from the client counts as life,
+    /// because its `<a/>` can stand behind a large upload or a slow download.
+    fn ack_overdue_at(&self, requested_at: Option<Instant>) -> Option<Instant> {
+        requested_at.map(|requested| requested.max(self.last_traffic) + SM_ACK_TIMEOUT)
     }
 
     /// When the silence of the client ends the stream. Somebody who fills in

@@ -25,6 +25,9 @@ if [[ "$scope" != "reports" && "$scope" != "atomic" && "$scope" != "legacy" ]]; 
     abuse::guard::postgres_actor_states_are_stored_when_something_is_charged \
     -- --ignored --nocapture
   cargo test --locked --offline -p northstar-db-it \
+    abuse::guard::postgres_large_messages_use_more_of_the_budget \
+    -- --ignored --nocapture
+  cargo test --locked --offline -p northstar-db-it \
     abuse::guard::postgres_requests_without_a_checked_password_do_not_press_the_account \
     -- --ignored --nocapture
 fi

@@ -371,6 +371,8 @@ run_exact_ignored \
 run_exact_ignored \
   pubsub::integration::pep_snapshot::pep_snapshot_queries_succeed_on_a_read_only_connection
 run_exact_ignored \
+  pubsub::integration::pep_snapshot::an_item_read_returns_the_newest_items_that_fit_the_byte_limit
+run_exact_ignored \
   pep_roster::integration_tests::pep_node_subscription_and_item_transitions_are_atomic northstar-workflows
 run_exact_ignored \
   vcard::tests::avatar_conversion_is_atomic_across_pep_and_vcard northstar-pubsub-postgres

@@ -244,6 +244,14 @@ policy change. Startup refuses an inconsistent or unsafe reduction. Monitor the
 `xmpp_capacity_*_{used,limit}` gauges, reservation rejections and lease losses.
 Drain connections from pre-ledger binaries before a rolling upgrade.
 
+One user of another server can create as many MUC rooms as an account
+(`MAX_MUC_ROOMS_PER_OWNER`, 100 by default). All users of one other server
+together can create a tenth of `MAX_MUC_ROOMS_TOTAL` (1,000 of 10,000) but at
+least the limit per owner, and all remote users together half of it, so remote
+users cannot keep local accounts from creating rooms. If a server you trust, or
+a gateway component, needs more rooms, raise `MAX_MUC_ROOMS_TOTAL` with the next
+capacity epoch.
+
 Offline delivery is capped per account by count, total bytes and TTL. Personal
 and MUC MAM and completed moderation evidence default to 365 days; undelivered
 offline messages default to 30 days. `MAM_RETENTION_DAYS`,
@@ -2045,6 +2053,21 @@ other servers are told to join again, and stanzas that the ended process had
 claimed for other servers are sent at once. With a cluster the sessions of a failed
 node still end with their lease, after `CAPACITY_SESSION_LEASE_SECONDS`, and
 its room members from other servers after 90 seconds without a notice.
+
+[Migration `0259`](../migrations/0259_remote_muc_room_limits.sql) limits the
+MUC rooms that remote users can create. It adds the column
+`muc_rooms.remote_creator_jid` with a small partial index and fills it for the
+rooms that exist; grants do not change. Rooms above a limit stay and keep
+working, only new ones are refused until enough are destroyed. Upgrade all nodes
+together: a statement over `muc_rooms` that an older node prepared before the
+new column fails on that connection. To see who holds the rooms of remote users:
+
+```sql
+SELECT split_part(remote_creator_jid, '@', 2) AS domain, count(*)
+  FROM muc_rooms
+ WHERE destroyed_at IS NULL AND remote_creator_jid IS NOT NULL
+ GROUP BY 1 ORDER BY 2 DESC LIMIT 20;
+```
 
 [Migration `0260`](../migrations/0260_abuse_actor_states_on_charge.sql) stores
 an anti-abuse state for an address or account only when something is charged to

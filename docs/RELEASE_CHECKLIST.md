@@ -523,6 +523,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds abuse report and appeal creation to the reporter's REST bearer,
   drops the two old signatures and makes two report row locks private;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0259`](../migrations/0259_remote_muc_room_limits.sql),
+  which limits the MUC rooms that users of other servers can create; grants do
+  not change. Upgrade every node together.
 - [ ] Apply [migration `0256`](../migrations/0256_own_password_change.sql),
   which lets an XMPP client change the password of its own account with
   separated database roles; reconcile exact grants right after it. Nodes can

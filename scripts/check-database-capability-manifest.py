@@ -152,6 +152,7 @@ MIGRATIONS = {
     "0255": ROOT / "migrations/0255_admin_password_reset.sql",
     "0256": ROOT / "migrations/0256_own_password_change.sql",
     "0257": ROOT / "migrations/0257_abandoned_session_leases.sql",
+    "0259": ROOT / "migrations/0259_remote_muc_room_limits.sql",
     "0260": ROOT / "migrations/0260_abuse_actor_states_on_charge.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
@@ -171,6 +172,9 @@ RESECURED_BY_MIGRATION = {
         "northstar_muc_room_reserve(uuid,text,uuid,text,bytea,text)",
         "northstar_cluster_muc_occupancy_join(uuid,uuid,uuid,int8,int8,text,uuid,text,text,text,bytea,text,text,uuid,int8,uuid,text,text,text,int4)",
     },
+    # Migration 0259 re-pins the room reservation, which now limits remote
+    # creators; its signature does not change.
+    "0259": {"northstar_muc_room_reserve(uuid,text,uuid,text,bytea,text)"},
     # Migration 0249 re-pins the four private PubSub, PEP and MIX actor
     # proofs whose remote branches now need a peer credential.
     "0249": {

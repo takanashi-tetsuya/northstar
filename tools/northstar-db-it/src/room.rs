@@ -55,6 +55,7 @@ mod peer_credentials;
 mod private_outbox;
 mod producer_conformance;
 mod relay_profile_snapshot;
+mod remote_room_limits;
 mod room_delivery_policy;
 mod transport_receipts;
 mod worker_conformance;

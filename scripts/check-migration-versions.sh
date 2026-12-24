@@ -4464,6 +4464,35 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$members_only_registration_migra
 fi
 echo "migration 0258 keeps registration from opening a members-only room"
 
+# Migration 0259 records the remote creator of a room and limits what one
+# remote user, one remote domain and all remote users can create.
+remote_room_limits_migration="migrations/0259_remote_muc_room_limits.sql"
+for required_fragment in \
+    'ALTER TABLE muc_rooms ADD COLUMN remote_creator_jid TEXT;' \
+    'CREATE INDEX muc_rooms_remote_creator_idx' \
+    'CREATE OR REPLACE FUNCTION northstar_muc_room_reserve(' \
+    "AND authority.source = 'remote'" \
+    'PERFORM pg_catalog.pg_advisory_xact_lock(1314079572, 5);' \
+    'GREATEST(limits.muc_rooms_per_owner_limit, limits.muc_room_limit / 10),' \
+    'limits.muc_room_limit / 2' \
+    "RAISE EXCEPTION '% capacity exhausted for muc_room', exhausted" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$remote_room_limits_migration"; then
+        echo "migration 0259 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$remote_room_limits_migration")" -ne 1 ] \
+    || [ "$(grep -c '^ALTER TABLE ' "$remote_room_limits_migration")" -ne 1 ] \
+    || grep -q '^CREATE TABLE \|^CREATE FUNCTION \|^DROP \|DELETE FROM' "$remote_room_limits_migration" \
+    || grep -Eiq '^[[:space:]]*GRANT\b' "$remote_room_limits_migration"; then
+    echo "migration 0259 must only record the remote creator and replace the room reservation" >&2
+    exit 1
+fi
+echo "migration 0259 limits the rooms that remote users can create"
+
 # Migration 0260 stores an anti-abuse actor state only when something is
 # charged to it: the lock inserts nothing, and persist skips an uncharged
 # state without a row. The advisory lock of each actor stays the gate.

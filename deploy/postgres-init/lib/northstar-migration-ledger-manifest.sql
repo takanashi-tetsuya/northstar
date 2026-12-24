@@ -268,6 +268,8 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (255,'admin password reset',pg_catalog.decode('86080e11f92c461f0c7879baf8c30dc3da2ed3cb97eda81fde3034a86ceda68f2af9ab41b00b54dd0c0bb8525432abab','hex')),
   (256,'own password change',pg_catalog.decode('5b18120aaababcb604131a19e8e4fb1041ee660790cf5fb75d932f2bec86ff2c5680fe10882ac32e0c0abd50d146bba6','hex')),
   (257,'abandoned session leases',pg_catalog.decode('bb2affa82b12ba65138d2ce1fe2024f351081df690db28fbdafa7e38359e08f9baab8a648f66d3fc223575cce6c0829e','hex')),
-  (258,'muc members only registration',pg_catalog.decode('cd1661fe34e07656ad528b855a36922d3b649142c75b7dc70efcc409037dec5f849af84d6c9b17f8e634f30a833709e7','hex'));
+  (258,'muc members only registration',pg_catalog.decode('cd1661fe34e07656ad528b855a36922d3b649142c75b7dc70efcc409037dec5f849af84d6c9b17f8e634f30a833709e7','hex')),
+  (259,'remote muc room limits',pg_catalog.decode('0887fd3feb1262b20c684a5d5d11a4b9e18329637c38da79209f64da9d9428992fa0c1e4b357c4297f17b560ad9c82df','hex')),
+  (260,'abuse actor states on charge',pg_catalog.decode('e919c125b592b31502e9e281c82f96542a24c257e18812469d1128b7e5833a039ab23fa6405bd3fc9ea444abb0ff1d5a','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

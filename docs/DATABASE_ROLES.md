@@ -2526,6 +2526,19 @@ table or grant changes, and the routine of `0108` stays with the authentication 
 before it accepts connections, while an advisory lock on its control connection shows that no
 other core process runs. No table or grant changes.
 
+[Migration `0259`](../migrations/0259_remote_muc_room_limits.sql) limits the MUC rooms that
+remote users can create. It replaces `northstar_muc_room_reserve`, with the same signature and
+grants, and adds the column `muc_rooms.remote_creator_jid`. The
+reservation records the bare JID of a remote creator, which the transaction proved (`0248`), and
+refuses a new room with `P0001` (`... capacity exhausted for muc_room`, the wording of the `0090`
+triggers) when the creator has `MAX_MUC_ROOMS_PER_OWNER` live rooms, all creators of the domain
+have a tenth of `MAX_MUC_ROOMS_TOTAL` (at least the limit per owner), or all remote creators have
+half of it. The runtime can read the column but not write it, and a later change of the owner
+affiliations makes no place for the creator. Remote creations take turns on the advisory lock
+`(1314079572, 5)`, before any capacity shard; local creations and joins of existing rooms never
+take it. The function requires `READ COMMITTED` for a remote creator, because the counts must see
+what was committed before the lock. See [DEPLOYMENT_CAPACITY.md](DEPLOYMENT_CAPACITY.md).
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

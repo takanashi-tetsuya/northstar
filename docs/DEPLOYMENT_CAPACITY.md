@@ -34,6 +34,37 @@ mappings and backfills only missing mappings. Lowering a limit below total,
 per-account or per-shard committed usage fails closed. It never deletes an
 account, room or non-expired session to make a new policy fit.
 
+## Rooms created by users of other servers
+
+`MAX_MUC_ROOMS_PER_OWNER` counts the rooms of a local account in the per-owner
+ledger. A user of another server has no account, so the room reservation
+(`northstar_muc_room_reserve`) limits remote creators itself, by the bare JID
+that `muc_rooms.remote_creator_jid` records. The three limits follow from the
+two configured values:
+
+| Who | Live rooms at most | With the default values |
+| --- | --- | --- |
+| one remote user | `MAX_MUC_ROOMS_PER_OWNER` | 100 |
+| all users of one remote domain | a tenth of `MAX_MUC_ROOMS_TOTAL`, but at least `MAX_MUC_ROOMS_PER_OWNER` | 1,000 |
+| all remote users | half of `MAX_MUC_ROOMS_TOTAL` | 5,000 |
+
+Local accounts are not limited by what remote users have created beyond that
+half: the other half is always theirs. A component (XEP-0114) such as a gateway
+is a remote domain too.
+
+- Only the creation of a room is limited. A room counts for its creator until it
+  is destroyed, also after the creator gave it to another owner; becoming an
+  owner of an existing room costs nothing.
+- A refused creation is answered like the one of an account at its limit, with
+  the error `resource-constraint` of type `wait`. It leaves no row, counts in
+  `xmpp_capacity_reservations_rejected_total` and does not affect the stream.
+- Rooms that exceed a limit, because they are older than the limits or because
+  an operator lowered a value, stay and keep working. Startup reconciliation
+  does not check the remote limits. New rooms are possible again once enough of
+  the old ones are destroyed.
+- Rooms that existed before the limits count for the first remote owner on their
+  affiliation list.
+
 ## Contention model
 
 Each global ledger has 64 fixed counter rows. Capacity is divided with
@@ -41,7 +72,13 @@ Each global ledger has 64 fixed counter rows. Capacity is divided with
 exactly. A new UUID starts at a stable shard derived from its RFC 4122 bytes and
 probes the ring in deterministic order. A full shard's conditional update does
 not retain a row lock; the first successful update stops the probe. Runtime
-admission neither scans an authoritative table nor computes `COUNT(*)`/`SUM()`.
+admission neither scans an authoritative table nor computes `COUNT(*)`/`SUM()`,
+with one exception: the creation of a room by a remote user counts the rooms of
+remote creators through a partial index that holds no other room. These
+creations, and only these, take turns on a transaction advisory lock, which they
+take before any capacity shard. Local creations and joins of existing rooms
+never wait for it. The count takes well under a millisecond per thousand remote
+rooms, about 0.1 seconds for 500,000.
 
 The allocation row records the chosen shard permanently. Startup does not
 re-hash it, including after a PostgreSQL major upgrade. Per-owner room and

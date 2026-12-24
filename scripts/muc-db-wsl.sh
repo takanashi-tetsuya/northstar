@@ -43,6 +43,10 @@ valid_internal_schema() {
      [[ "$candidate" =~ ^muc_invite_test_[a-f0-9]{32}$ ]]; then
     return 0
   fi
+  if (( ${#candidate} == 48 )) &&
+     [[ "$candidate" =~ ^muc_remote_test_[a-f0-9]{32}$ ]]; then
+    return 0
+  fi
   if (( ${#candidate} == 49 )) &&
      [[ "$candidate" =~ ^muc_history_test_[a-f0-9]{32}$ ]]; then
     return 0
@@ -222,6 +226,21 @@ cargo test --locked --offline -p northstar-db-it \
 cargo test --locked --offline -p northstar-db-it \
   room::peer_credentials::remote_pubsub_pep_and_mix_actors_need_their_peer_credential \
   -- --ignored --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::remote_room_limits::one_remote_owner_creates_as_many_rooms_as_an_account \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::remote_room_limits::one_remote_domain_creates_a_tenth_of_the_rooms \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::remote_room_limits::remote_users_leave_half_of_the_rooms_to_local_users \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::remote_room_limits::concurrent_remote_creations_stay_within_the_limits \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::remote_room_limits::rooms_above_the_remote_limits_keep_working \
+  -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
   room::groupchat_sequence::a_lost_groupchat_is_refilled_once_from_the_archive \
   -- --ignored --nocapture

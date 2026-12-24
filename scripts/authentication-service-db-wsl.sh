@@ -140,5 +140,11 @@ run_exact_ignored \
   auth::passkeys::password_step::passkey_password_verification_never_prepares_or_publishes_a_login_upgrade
 run_exact_ignored \
   auth::passkeys::issue_fence::a_challenge_is_issued_only_while_its_credential_snapshot_is_current
+run_exact_ignored \
+  auth::passkeys::sign_in::a_sign_in_changes_only_the_counter_and_backup_flags_of_its_passkey
+run_exact_ignored \
+  auth::passkeys::sign_in::strangers_neither_block_nor_replace_the_ceremonies_of_an_account
+run_exact_ignored \
+  auth::passkeys::sign_in::a_start_answers_alike_for_accounts_with_and_without_passkeys
 
 trap - EXIT

@@ -43,7 +43,7 @@ pub use sasl::{
     ExternalMechanism, PlainMechanism, SaslFailure, SaslMechanism, SaslStep, ScramSha256Mechanism,
 };
 pub use scram::{
-    compute_scram_sha1, compute_scram_sha256, dummy_scram_credentials, dummy_scram_iterations,
-    generate_scram_salt, generate_scram_salt_with, scram_hmac, ScramAlgorithm,
-    DEFAULT_SCRAM_ITERATIONS, MAX_SCRAM_ITERATIONS, MIN_SCRAM_ITERATIONS,
+    compute_scram_sha1, compute_scram_sha256, dummy_passkey_material, dummy_scram_credentials,
+    dummy_scram_iterations, generate_scram_salt, generate_scram_salt_with, scram_hmac,
+    ScramAlgorithm, DEFAULT_SCRAM_ITERATIONS, MAX_SCRAM_ITERATIONS, MIN_SCRAM_ITERATIONS,
 };

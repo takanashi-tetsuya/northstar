@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use webauthn_rs::prelude::*;
@@ -32,6 +33,32 @@ pub struct Login {
     pub state: PasskeyAuthentication,
     pub device_id: Uuid,
     pub credentials: Vec<CredentialVersion>,
+}
+
+impl Login {
+    /// Read a stored sign-in challenge.
+    ///
+    /// The stored state names each credential twice: the assertion is
+    /// verified with the keys inside the WebAuthn state, and the credential
+    /// in `credentials` is the one the database compares with the registered
+    /// passkey when it accepts the sign-in. The runtime login can store any
+    /// state, so the keys to verify with are taken from `credentials` too.
+    /// Otherwise a stored state with a foreign key next to the registered
+    /// credential would sign in.
+    fn from_stored(mut stored: serde_json::Value) -> Result<Self> {
+        let listed = stored
+            .get("credentials")
+            .and_then(serde_json::Value::as_array)
+            .context("a Passkey challenge lists no credentials")?
+            .iter()
+            .map(|credential| credential.pointer("/passkey/cred").cloned())
+            .collect::<Option<Vec<_>>>()
+            .context("a Passkey challenge lists an unreadable credential")?;
+        *stored
+            .pointer_mut("/state/ast/credentials")
+            .context("a Passkey challenge has no verification keys")? = listed.into();
+        Ok(serde_json::from_value(stored)?)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -258,11 +285,46 @@ pub trait PasskeyRepository: Send + Sync {
 
 pub struct PasskeyConfig {
     pub enabled: bool,
+    /// Keys the credential ids that a sign-in start names for an account
+    /// without passkeys: the deployment's dummy-SCRAM secret.
+    pub decoy_secret: std::sync::Arc<zeroize::Zeroizing<Vec<u8>>>,
     pub public_url: String,
     pub domain: String,
     pub fast_token_ttl_days: i64,
     pub fast_strong_reauth_max_days: i64,
     pub session_ttl_hours: i64,
+}
+
+/// Sign-in options for an account without passkeys, in the form of real ones.
+///
+/// The credential ids are derived from the username with a deployment key, so
+/// they stay the same for every start. Their number and lengths vary between
+/// names like those of common authenticators. No challenge is stored: the
+/// finish finds none under the id and answers like for an expired one.
+fn decoy_login(
+    party: &Webauthn,
+    secret: &[u8],
+    username: &str,
+) -> Result<PasskeyOptions<RequestChallengeResponse>, PasskeyError> {
+    const COUNTS: [u8; 4] = [1, 1, 1, 2];
+    const ID_LENGTHS: [usize; 4] = [16, 20, 32, 48];
+    let material = |index: u8| northstar_auth_core::dummy_passkey_material(secret, username, index);
+    let ids = (0..COUNTS[usize::from(material(0)[63] % 4)])
+        .map(|index| {
+            let bytes = material(index);
+            let length = ID_LENGTHS[usize::from(bytes[62] % 4)];
+            let id = URL_SAFE_NO_PAD.encode(&bytes[..length]);
+            serde_json::json!({"type":"public-key","id":id})
+        })
+        .collect::<serde_json::Value>();
+    let (mut options, _) = party
+        .start_passkey_authentication(&[])
+        .map_err(anyhow::Error::from)?;
+    options.public_key.allow_credentials = serde_json::from_value(ids)?;
+    Ok(PasskeyOptions {
+        challenge_id: Uuid::new_v4(),
+        options,
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -423,6 +485,9 @@ impl<R: PasskeyRepository> PasskeyService<R> {
             ))
     }
 
+    /// Start a sign-in. An unknown or disabled account and one without
+    /// passkeys get options of the same form, so that the answer does not
+    /// tell which accounts exist.
     pub async fn login_start(
         &self,
         username: &str,
@@ -432,6 +497,25 @@ impl<R: PasskeyRepository> PasskeyService<R> {
         if device_id.get_version_num() != 4 {
             return Err(PasskeyError::Invalid("Invalid device ID"));
         }
+        // No account has a name that cannot be normalized.
+        let username = northstar_auth_core::normalize_username(username)
+            .map_err(|_| PasskeyError::Unauthorized)?;
+        match self.start_login(&party, &username, device_id).await {
+            Err(PasskeyError::Unauthorized) => {
+                decoy_login(&party, &self.config.decoy_secret, &username)
+            }
+            started => started,
+        }
+    }
+
+    /// Start the sign-in of an enabled account that has passkeys; any other
+    /// is `Unauthorized`.
+    async fn start_login(
+        &self,
+        party: &Webauthn,
+        username: &str,
+        device_id: Uuid,
+    ) -> Result<PasskeyOptions<RequestChallengeResponse>, PasskeyError> {
         let user = self
             .repository
             .account(username)
@@ -517,7 +601,7 @@ impl<R: PasskeyRepository> PasskeyService<R> {
             .consume(challenge_id, PasskeyCeremony::Login)
             .await?
             .ok_or(PasskeyError::Unauthorized)?;
-        let login: Login = serde_json::from_value(challenge.state)?;
+        let login = Login::from_stored(challenge.state)?;
         let result = party
             .finish_passkey_authentication(&credential, &login.state)
             .map_err(|_| PasskeyError::Unauthorized)?;
@@ -574,7 +658,6 @@ mod challenge_issue_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
     use serde_json::json;
     use sha2::{Digest, Sha256};
@@ -681,6 +764,25 @@ mod tests {
                 &registration_state,
             )
             .unwrap();
+        // The database accepts a sign-in only when nothing but the counter
+        // and the backup flags differs from the stored credential. A library
+        // that writes another form needs a migration of the stored ones.
+        let public = key.public_key().as_ref();
+        let stored = json!({"cred":{
+            "cred_id":URL_SAFE_NO_PAD.encode(id),
+            "cred":{"type_":"ES256","key":{"EC_EC2":{"curve":"SECP256R1",
+                "x":URL_SAFE_NO_PAD.encode(&public[1..33]),
+                "y":URL_SAFE_NO_PAD.encode(&public[33..65])}}},
+            "counter":0,"transports":null,"user_verified":true,
+            "backup_eligible":false,"backup_state":false,
+            "registration_policy":"required",
+            "extensions":{"cred_protect":"Ignored","hmac_create_secret":"NotRequested",
+                "appid":"NotRequested","cred_props":"Ignored"},
+            "attestation":{"data":"None","metadata":"None"},
+            "attestation_format":"none"}});
+        assert_eq!(serde_json::to_value(&registered).unwrap(), stored);
+        let read: Passkey = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), stored);
         let (options, state) = party.start_passkey_authentication(&[registered]).unwrap();
         let options = serde_json::to_value(options).unwrap();
         let challenge = options["publicKey"]["challenge"].as_str().unwrap();

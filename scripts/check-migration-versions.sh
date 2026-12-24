@@ -4521,6 +4521,34 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$charged_states_migration")" -ne
 fi
 echo "migration 0260 stores an anti-abuse actor state only when something is charged to it"
 
+# Migration 0261 replaces two passkey capabilities and the registration under
+# their signatures. The registration judges the invitation before the name.
+account_authority_migration="migrations/0261_account_enumeration_and_passkey_authority.sql"
+for required_fragment in \
+    'CREATE OR REPLACE FUNCTION northstar_passkey_accept(' \
+    "(stored #- '{cred,counter}' #- '{cred,backup_state}' #- '{cred,backup_eligible}')" \
+    'CREATE OR REPLACE FUNCTION northstar_passkey_challenge(' \
+    "WHERE user_id=p_user AND kind='register')>=4 THEN" \
+    'CREATE OR REPLACE FUNCTION northstar_user_register(' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$account_authority_migration"; then
+        echo "migration 0261 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+last_invitation_line=$(grep -n "RETURN 'invitation_rejected';" "$account_authority_migration" | tail -n 1 | cut -d: -f1)
+username_line=$(grep -n 'FROM users WHERE username=requested_username' "$account_authority_migration" | cut -d: -f1)
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$account_authority_migration")" -ne 3 ] \
+    || [ -z "$last_invitation_line" ] || [ -z "$username_line" ] \
+    || [ "$username_line" -le "$last_invitation_line" ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|DROP|CREATE[[:space:]]+(FUNCTION|TABLE|TRIGGER|INDEX)|ALTER[[:space:]]+TABLE)\b' "$account_authority_migration"; then
+    echo "migration 0261 must only replace the passkey and registration capabilities" >&2
+    exit 1
+fi
+echo "migration 0261 closes the passkey and registration gaps"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

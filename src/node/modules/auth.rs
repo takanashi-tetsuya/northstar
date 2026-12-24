@@ -183,7 +183,7 @@ impl AuthModule {
                 WorkflowAuthenticationEffects,
             )
             .with_auth_issuer(auth_issuer.clone()),
-            dummy_scram_secret,
+            Arc::clone(&dummy_scram_secret),
             config.scram_iterations,
             dummy_scram_iteration_profiles,
             config.scram_sha1_enabled,
@@ -196,6 +196,7 @@ impl AuthModule {
             .with_auth_issuer(auth_issuer.clone()),
             northstar_auth_application::passkeys::PasskeyConfig {
                 enabled: config.passkey_login_configured(),
+                decoy_secret: dummy_scram_secret,
                 public_url: config.public_url.clone(),
                 domain: config.domain.clone(),
                 fast_token_ttl_days: config.fast_token_ttl_days,

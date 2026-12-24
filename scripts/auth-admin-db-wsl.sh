@@ -111,6 +111,8 @@ if [[ "$scope" == "all" || "$scope" == "users" ]]; then
   run_exact_ignored \
     auth::registration_grants::registration_follows_the_database_policy_and_hashes_the_invitation_itself
   run_exact_ignored \
+    auth::registration_grants::a_taken_name_is_told_only_to_the_holder_of_a_valid_invitation
+  run_exact_ignored \
     auth::authority_sweep::one_statement_projects_requested_accounts_and_published_devices
   run_exact_ignored \
     auth::authority_sweep::a_sweep_sees_a_committed_disable_and_replacement_together_or_not_at_all

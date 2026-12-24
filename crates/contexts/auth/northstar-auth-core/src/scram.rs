@@ -2,7 +2,7 @@ use crate::entropy::{CredentialEntropy, OsEntropy};
 use hmac::{Hmac, Mac};
 use pbkdf2::pbkdf2;
 use sha1::Sha1;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use zeroize::Zeroizing;
 
 pub const MIN_SCRAM_ITERATIONS: u32 = 4_096;
@@ -147,6 +147,18 @@ pub fn dummy_scram_credentials(
         derive(b"stored-key", algorithm.key_len()),
         derive(b"server-key", algorithm.key_len()),
     )
+}
+
+/// Keyed bytes for the passkey of number `index` that a sign-in start names
+/// for an account without passkeys. Like the dummy SCRAM material they are
+/// stable for one username, across restarts and nodes.
+pub fn dummy_passkey_material(secret: &[u8], username: &str, index: u8) -> [u8; 64] {
+    let mut mac = Hmac::<Sha512>::new_from_slice(secret)
+        .expect("HMAC accepts the deployment dummy-auth secret");
+    mac.update(b"northstar/dummy-passkey-material/v1\0");
+    mac.update(&[index]);
+    mac.update(username.as_bytes());
+    mac.finalize().into_bytes().into()
 }
 
 pub fn scram_hmac(algorithm: ScramAlgorithm, key: &[u8], message: &[u8]) -> Vec<u8> {

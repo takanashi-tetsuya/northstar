@@ -270,6 +270,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (257,'abandoned session leases',pg_catalog.decode('bb2affa82b12ba65138d2ce1fe2024f351081df690db28fbdafa7e38359e08f9baab8a648f66d3fc223575cce6c0829e','hex')),
   (258,'muc members only registration',pg_catalog.decode('cd1661fe34e07656ad528b855a36922d3b649142c75b7dc70efcc409037dec5f849af84d6c9b17f8e634f30a833709e7','hex')),
   (259,'remote muc room limits',pg_catalog.decode('0887fd3feb1262b20c684a5d5d11a4b9e18329637c38da79209f64da9d9428992fa0c1e4b357c4297f17b560ad9c82df','hex')),
-  (260,'abuse actor states on charge',pg_catalog.decode('e919c125b592b31502e9e281c82f96542a24c257e18812469d1128b7e5833a039ab23fa6405bd3fc9ea444abb0ff1d5a','hex'));
+  (260,'abuse actor states on charge',pg_catalog.decode('e919c125b592b31502e9e281c82f96542a24c257e18812469d1128b7e5833a039ab23fa6405bd3fc9ea444abb0ff1d5a','hex')),
+  (261,'account enumeration and passkey authority',pg_catalog.decode('e54adbd9bd969af971da8dc37b8a89fc91b35f9b8f7035311a854c37ca9bc4bcbe86904a588f1ff45c8d426201f058da','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

@@ -154,6 +154,7 @@ MIGRATIONS = {
     "0257": ROOT / "migrations/0257_abandoned_session_leases.sql",
     "0259": ROOT / "migrations/0259_remote_muc_room_limits.sql",
     "0260": ROOT / "migrations/0260_abuse_actor_states_on_charge.sql",
+    "0261": ROOT / "migrations/0261_account_enumeration_and_passkey_authority.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -162,6 +163,13 @@ MIGRATIONS = {
 # well as every newly introduced capability, while the canonical manifest keeps
 # ownership attributed to the migration that first introduced the identity.
 RESECURED_BY_MIGRATION = {
+    # Migration 0261 replaces two passkey capabilities and the registration
+    # with the same signatures.
+    "0261": {
+        "northstar_passkey_accept(uuid,int8,uuid,uuid,jsonb,int8)",
+        "northstar_passkey_challenge(uuid,int8,text,text,jsonb)",
+        "northstar_user_register(uuid,text,text,bytea,int4,bytea,bytea,bytea,int4,bytea,bytea,text,uuid,uuid)",
+    },
     # Migration 0247 drops and recreates the 0243 hosted-domain predicate
     # with the same signature.
     "0247": {"northstar_jid_is_hosted(text)"},

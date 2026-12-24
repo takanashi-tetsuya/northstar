@@ -403,3 +403,78 @@ async fn registration_follows_the_database_policy_and_hashes_the_invitation_itse
 
     schema.remove().await;
 }
+
+/// A server that requires an invitation must not tell a stranger which names
+/// are taken, and a taken name must not use an invitation up.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL for a disposable PostgreSQL schema"]
+async fn a_taken_name_is_told_only_to_the_holder_of_a_valid_invitation() {
+    let schema = Schema::create().await;
+    let pool = &schema.pool;
+    apply_policy(pool, false, 1000).await;
+    let taken = prepared("taken").await;
+    let taken_hash = taken.credentials.hash.clone();
+    let grant = issue(pool, taken.account_id, "taken", &digest_of(&taken)).await;
+    assert_eq!(
+        register(pool, &taken, "taken", &taken_hash, None, grant).await,
+        "created"
+    );
+    apply_policy(pool, true, 1000).await;
+    for (label, uses, revoked, expired) in [
+        ("valid", 0, false, false),
+        ("used", 1, false, false),
+        ("revoked", 0, true, false),
+        ("expired", 0, false, true),
+    ] {
+        sqlx::query(
+            "INSERT INTO invitation_tokens(id,token_hash,label,max_uses,use_count,revoked_at,expires_at)
+             VALUES($1,sha256(convert_to($2,'UTF8')),$2,1,$3,
+                    CASE WHEN $4 THEN clock_timestamp() END,
+                    CASE WHEN $5 THEN clock_timestamp()-INTERVAL '1 minute' END)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(label)
+        .bind(uses)
+        .bind(revoked)
+        .bind(expired)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    let stranger = prepared("free").await;
+    let hash = stranger.credentials.hash.clone();
+    for invitation in [
+        None,
+        Some("unknown"),
+        Some("used"),
+        Some("revoked"),
+        Some("expired"),
+    ] {
+        for name in ["taken", "free"] {
+            assert_eq!(
+                register(pool, &stranger, name, &hash, invitation, None).await,
+                "invitation_rejected",
+                "{name} with {invitation:?}"
+            );
+        }
+    }
+
+    assert_eq!(
+        register(pool, &stranger, "taken", &hash, Some("valid"), None).await,
+        "username_taken"
+    );
+    let uses = || {
+        sqlx::query_scalar::<_, i32>("SELECT use_count FROM invitation_tokens WHERE label='valid'")
+            .fetch_one(pool)
+    };
+    assert_eq!(uses().await.unwrap(), 0);
+    let grant = issue(pool, stranger.account_id, "free", &digest_of(&stranger)).await;
+    assert_eq!(
+        register(pool, &stranger, "free", &hash, Some("valid"), grant).await,
+        "created"
+    );
+    assert_eq!(uses().await.unwrap(), 1);
+
+    schema.remove().await;
+}

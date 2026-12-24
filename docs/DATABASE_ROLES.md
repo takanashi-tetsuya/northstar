@@ -2223,7 +2223,7 @@ decision away from the runtime login:
   `registration_rate_per_hour` arguments, takes the invitation itself instead of its
   digest (the runtime can read every `invitation_tokens.token_hash`) and hashes it, reads
   the policy row `FOR SHARE` after `registration_closed`, and consumes a matching grant
-  (account id, generation 0, digest) after the closed, limit, username and invitation
+  (account id, generation 0, digest) after the closed, limit, invitation and username
   checks and before it takes account capacity; otherwise it returns `grant_rejected`. The
   old signature is dropped.
 
@@ -2526,6 +2526,12 @@ table or grant changes, and the routine of `0108` stays with the authentication 
 before it accepts connections, while an advisory lock on its control connection shows that no
 other core process runs. No table or grant changes.
 
+[Migration `0258`](../migrations/0258_muc_members_only_registration.sql) replaces
+`northstar_muc_authority_require` (`0243`), with the same signature and grants. In a members-only
+room, registration (`jabber:iq:register` sent to the room) is now allowed only to somebody who
+already is a member, admin or owner; before, the room option alone decided, so a stranger could
+become a member. No table or grant changes.
+
 [Migration `0259`](../migrations/0259_remote_muc_room_limits.sql) limits the MUC rooms that
 remote users can create. It replaces `northstar_muc_room_reserve`, with the same signature and
 grants, and adds the column `muc_rooms.remote_creator_jid`. The
@@ -2538,6 +2544,23 @@ affiliations makes no place for the creator. Remote creations take turns on the 
 `(1314079572, 5)`, before any capacity shard; local creations and joins of existing rooms never
 take it. The function requires `READ COMMITTED` for a remote creator, because the counts must see
 what was committed before the lock. See [DEPLOYMENT_CAPACITY.md](DEPLOYMENT_CAPACITY.md).
+
+[Migration `0261`](../migrations/0261_account_enumeration_and_passkey_authority.sql) replaces three
+runtime capabilities under the same signatures, owners and grants:
+
+- `northstar_passkey_accept` (`0145`) stored whatever credential the caller passed, so runtime SQL
+  could put its own public key into another account's passkey and then sign in with it. It now
+  writes only the signature counter and the two backup flags into the stored credential, and
+  refuses one that differs from the stored one in anything else (credential id, public key,
+  algorithm, policy). The runtime can still store any state for a sign-in challenge. The server
+  therefore verifies an assertion only with the credentials that this capability compares, not
+  with a second copy in that state.
+- `northstar_passkey_challenge` (`0145`, `0238`) keeps the newest 128 sign-in challenges of an
+  account and the newest 4,096 of the deployment and replaces older ones, instead of refusing a
+  start at four; it no longer takes the deployment-wide advisory lock. Challenges for adding a
+  passkey are counted apart (four for an account, 4,096 for the deployment), under an advisory
+  lock of the account that only a caller with a live bearer of it reaches.
+- `northstar_user_register` (`0242`) judges the invitation before it looks at the username.
 
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether

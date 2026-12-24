@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 
 mod issue_fence;
 mod password_step;
+mod sign_in;
 
 /// The account's complete credential set, as a ceremony start reads it.
 async fn snapshot(pool: &sqlx::PgPool, user: Uuid) -> Vec<CredentialRevision> {
@@ -22,6 +23,12 @@ async fn snapshot(pool: &sqlx::PgPool, user: Uuid) -> Vec<CredentialRevision> {
         .collect::<Vec<_>>();
     keys.sort_unstable();
     keys
+}
+
+/// A stored credential in the form the accept capability updates.
+fn credential(counter: u32) -> serde_json::Value {
+    serde_json::json!({"cred":{"cred_id":"fixture","counter":counter,
+        "backup_eligible":false,"backup_state":false}})
 }
 
 fn issued(issue: ChallengeIssue) -> Uuid {
@@ -128,7 +135,7 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
         generation,
         &token,
         credential_id.as_bytes(),
-        &state,
+        &credential(0),
         "Laptop",
     )
     .await
@@ -140,7 +147,7 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
         generation,
         &token,
         credential_id.as_bytes(),
-        &state,
+        &credential(0),
         "Duplicate"
     )
     .await
@@ -178,12 +185,13 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
         .is_none());
     let revision = credentials(&pool, user).await.unwrap()[0].revision;
     let device_id = Uuid::new_v4();
+    let unused = credential(0);
     let commit = || PasskeyLoginCommit {
         user_id: user,
         auth_generation: generation,
         credential_id: id,
         credential_revision: revision,
-        credential: &state,
+        credential: &unused,
         counter: 0,
         device_id,
         fast_token_ttl_days: 1,
@@ -243,31 +251,49 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
 
     let old_revision = credentials(&pool, user).await.unwrap()[0].revision;
     let mut tx = pool.begin().await.unwrap();
-    assert!(
-        accept(&mut tx, user, generation, id, old_revision, &state, 1)
-            .await
-            .unwrap()
-    );
+    assert!(accept(
+        &mut tx,
+        user,
+        generation,
+        id,
+        old_revision,
+        &credential(1),
+        1
+    )
+    .await
+    .unwrap());
     tx.commit().await.unwrap();
     let mut tx = pool.begin().await.unwrap();
-    assert!(
-        !accept(&mut tx, user, generation, id, old_revision, &state, 2)
-            .await
-            .unwrap()
-    );
+    assert!(!accept(
+        &mut tx,
+        user,
+        generation,
+        id,
+        old_revision,
+        &credential(2),
+        2
+    )
+    .await
+    .unwrap());
     let current_revision = credentials(&pool, user).await.unwrap()[0].revision;
-    assert!(
-        !accept(&mut tx, user, generation, id, current_revision, &state, 1)
-            .await
-            .unwrap()
-    );
+    assert!(!accept(
+        &mut tx,
+        user,
+        generation,
+        id,
+        current_revision,
+        &credential(1),
+        1
+    )
+    .await
+    .unwrap());
     assert!(!accept(
         &mut tx,
         user,
         generation + 1,
         id,
         current_revision,
-        &state,
+        &credential(2),
         2
     )
     .await
@@ -301,11 +327,17 @@ async fn ceremonies_are_single_use_and_key_removal_fences_sessions() {
         .unwrap()
         .is_none());
     let mut tx = pool.begin().await.unwrap();
-    assert!(
-        !accept(&mut tx, user, generation, id, current_revision, &state, 2)
-            .await
-            .unwrap()
-    );
+    assert!(!accept(
+        &mut tx,
+        user,
+        generation,
+        id,
+        current_revision,
+        &credential(2),
+        2
+    )
+    .await
+    .unwrap());
     tx.rollback().await.unwrap();
 
     pool.close().await;

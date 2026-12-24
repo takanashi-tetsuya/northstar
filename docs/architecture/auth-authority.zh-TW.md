@@ -105,7 +105,7 @@ runtime 讀不到授權表，也拿不到授權 id 以外的材料：bearer 與 
 | `northstar_user_change_password_api`（0108／0238） | REST 改密 | 留 | 要求呼叫端自己的 bearer，而 bearer 只能經 `api_session` 授權建立 |
 | `northstar_user_consume_recovery_generation`（0238） | 推進復原世代 | 留 | 同上，綁定 bearer |
 | `northstar_passkey_challenge`／`register`／`remove`（0238） | passkey 註冊與移除 | 留 | 綁定 bearer |
-| `northstar_passkey_consume`、`northstar_passkey_accept`（0145） | passkey 登入挑戰與簽章計數 | 留 | 不發出憑證；登入後的 session 與 FAST token 走上面的授權 |
+| `northstar_passkey_consume`、`northstar_passkey_accept`（0145） | passkey 登入挑戰與簽章計數 | 留 | 不發出憑證；登入後的 session 與 FAST token 走上面的授權。`accept` 只更新簽章計數與備份旗標，憑證其他部分（含公鑰）與已儲存的不同就拒絕 |
 | `northstar_omemo_recovery_prepare`／`seal`／`consume`／`revoke`（0238） | OMEMO 復原 | 留 | 綁定 bearer |
 | `northstar_omemo_recovery_cleanup`（0178） | 清理 | 留 | 只刪除過期資料 |
 | `northstar_login_epoch_stage`／`publish`／`stage_cleanup`（0175） | 登入 epoch | 留 | 記錄 user agent 的登入順序，不是能拿來登入的憑證 |

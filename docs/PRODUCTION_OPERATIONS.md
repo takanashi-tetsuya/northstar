@@ -770,9 +770,15 @@ user verification, such as a device PIN or biometric unlock. Credentials contain
 public keys; authenticator private keys never reach Northstar.
 
 Challenges expire after five minutes and can be submitted once. A cancelled or
-interrupted ceremony must be started again. An account may have ten Passkeys and
-four active challenges; a deployment may have 4,096 active challenges. Login and
-key-management starts share the existing login abuse limits. Successful login
+interrupted ceremony must be started again. An account may have ten Passkeys.
+Anybody can start a login for a name, so such a start is never refused for the
+number of active challenges: the newest 128 of an account and 4,096 of the
+deployment stay and older ones are replaced. Challenges for adding a key are
+counted apart, four for an account and 4,096 for the deployment. Login and
+key-management starts share the existing login abuse limits. A login start
+for a name without an account or without Passkeys gets options of the same form,
+with credential IDs derived from the name and the dummy-SCRAM secret; they
+cannot sign in. Changing that secret changes them. Successful login
 issues an API session and a device-bound FAST credential for XMPP. The browser
 keeps both in memory and discards them at logout.
 
@@ -2086,6 +2092,13 @@ claimed for other servers are sent at once. With a cluster the sessions of a fai
 node still end with their lease, after `CAPACITY_SESSION_LEASE_SECONDS`, and
 its room members from other servers after 90 seconds without a notice.
 
+[Migration `0258`](../migrations/0258_muc_members_only_registration.sql) closes
+a security hole of all earlier versions: anybody who knew the address of a
+members-only MUC room could register as a member, enter it and read its
+archive. No grant changes, and nodes can be upgraded one by one, but the hole
+is closed as soon as the migration has run. Members who joined that way stay:
+check the member lists of private rooms after the upgrade.
+
 [Migration `0259`](../migrations/0259_remote_muc_room_limits.sql) limits the
 MUC rooms that remote users can create. It adds the column
 `muc_rooms.remote_creator_jid` with a small partial index and fills it for the
@@ -2105,6 +2118,12 @@ SELECT split_part(remote_creator_jid, '@', 2) AS domain, count(*)
 an anti-abuse state for an address or account only when something is charged to
 it, no longer for every login that asks. Grants do not change, and nodes can be
 upgraded one by one.
+
+[Migration `0261`](../migrations/0261_account_enumeration_and_passkey_authority.sql)
+lets strangers neither block an account's Passkey login nor learn from a
+refused registration whether a username is taken, and protects the stored
+public keys of Passkeys from the runtime login. No grant changes, and nodes can
+be upgraded one by one.
 
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
@@ -2938,7 +2957,9 @@ an administrator or the bootstrap step are not counted. The migration seeds
 the current hour from the registration audit log. An invitation's expiry is
 checked against the database clock when its row is locked, not when the
 registration transaction started, so a registration delayed past the
-deadline is rejected and consumes no use.
+deadline is rejected and consumes no use. Where an invitation is required,
+registration without a valid one gets the same answer for a taken and a free
+username, and a taken username consumes no use of a valid one.
 
 The REST registration switch and island-mode switch are PostgreSQL settings.
 Nodes refresh them once per second; entering island mode stops new federation,

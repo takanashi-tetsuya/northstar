@@ -40,7 +40,7 @@ Enabling one ephemeral switch does not enable any other.
 | Variable | Purpose | Rotation |
 | --- | --- | --- |
 | `FAST_TOKEN_SECRET_FILE` | Authenticates and encrypts XEP-0484 FAST token state | Rotating it revokes issued FAST tokens |
-| `DUMMY_SCRAM_SECRET_FILE` | Derives dummy SCRAM salt and verifier material for unknown accounts | No credential or token effect |
+| `DUMMY_SCRAM_SECRET_FILE` | Derives dummy SCRAM salt and verifier material for unknown accounts, and the Passkey credential IDs named for accounts without Passkeys | No credential or token effect |
 | `DIALBACK_SECRET_FILE` | XEP-0220 Dialback key generation | Rotate during a controlled reconnect window |
 | `ABUSE_STATE_HMAC_KEY_FILE`, `ABUSE_STATE_HMAC_PREVIOUS_KEY_FILE` | HMAC over durable anti-abuse state | Three-phase rolling rotation with `ABUSE_STATE_HMAC_KEY_EPOCH` |
 | `CLUSTER_SIGNING_PRIVATE_KEY_FILE`, plus previous and staged-next public keys | Ed25519 signatures on Redis control-plane commands | Prepare, activate, retire with `CLUSTER_SIGNING_KEY_EPOCH` |

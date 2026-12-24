@@ -106,6 +106,7 @@ async fn start(
         Scripted::new(issues),
         PasskeyConfig {
             enabled: true,
+            decoy_secret: std::sync::Arc::new(zeroize::Zeroizing::new(vec![0x5a; 32])),
             public_url: "https://chat.example.test".to_owned(),
             domain: "chat.example.test".to_owned(),
             fast_token_ttl_days: 1,

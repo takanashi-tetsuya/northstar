@@ -52,7 +52,7 @@ async fn a_challenge_is_issued_only_while_its_credential_snapshot_is_current() {
         generation,
         &token,
         b"issue-fence-laptop",
-        &state,
+        &credential(0),
         "Laptop",
     )
     .await
@@ -98,7 +98,7 @@ async fn a_challenge_is_issued_only_while_its_credential_snapshot_is_current() {
         generation,
         laptop,
         one[0].revision,
-        &state,
+        &credential(1),
         1
     )
     .await

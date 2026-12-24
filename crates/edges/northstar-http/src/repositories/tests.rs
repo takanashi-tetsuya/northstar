@@ -1204,6 +1204,7 @@ async fn rejected_passkey_origin_never_consumes_the_login_challenge() {
             repository.clone(),
             auth::passkeys::PasskeyConfig {
                 enabled: true,
+                decoy_secret: Arc::new(zeroize::Zeroizing::new(vec![0x5a; 32])),
                 public_url: "https://chat.example.test".into(),
                 domain: "chat.example.test".into(),
                 fast_token_ttl_days: 7,

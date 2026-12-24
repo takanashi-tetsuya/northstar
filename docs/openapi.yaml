@@ -207,7 +207,7 @@ paths:
   /api/v1/passkeys/login/start:
     post:
       summary: Start a Passkey login
-      description: Requires the exact PUBLIC_URL Origin header. Login abuse limits apply. The returned challenge expires after five minutes. Password login remains available.
+      description: Requires the exact PUBLIC_URL Origin header. Login abuse limits apply. The returned challenge expires after five minutes. An unknown name and an account without Passkeys get options of the same form that cannot sign in. Password login remains available.
       requestBody:
         required: true
         content:

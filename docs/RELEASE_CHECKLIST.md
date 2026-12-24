@@ -523,6 +523,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which binds abuse report and appeal creation to the reporter's REST bearer,
   drops the two old signatures and makes two report row locks private;
   reconcile exact grants right after it and upgrade every node together.
+- [ ] Apply [migration `0258`](../migrations/0258_muc_members_only_registration.sql),
+  which keeps strangers from registering as members of a members-only room, and
+  check the member lists of private rooms.
 - [ ] Apply [migration `0259`](../migrations/0259_remote_muc_room_limits.sql),
   which limits the MUC rooms that users of other servers can create; grants do
   not change. Upgrade every node together.
@@ -536,6 +539,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0260`](../migrations/0260_abuse_actor_states_on_charge.sql),
   which stores an anti-abuse state only when something is charged to it.
   Grants do not change. Nodes can be upgraded one by one.
+- [ ] Apply [migration `0261`](../migrations/0261_account_enumeration_and_passkey_authority.sql),
+  which closes a denial and an enumeration of Passkey logins and registrations
+  and protects stored Passkey keys. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

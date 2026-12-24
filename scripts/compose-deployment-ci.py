@@ -264,6 +264,14 @@ def chat(directory, first_password, second_password):
     assert removed.get("type") == "result", ET.tostring(removed).decode()
 
 
+def everything_returns_after_a_reboot():
+    # Like a reboot of the host: every container ends cleanly, and the Docker
+    # service alone decides which of them it starts again.
+    run("sudo", "systemctl", "restart", "docker")
+    eventually("server after a restart of Docker",
+               lambda: request("GET", f"{PUBLIC}/api/v1/config")[0] == 200)
+
+
 def run_in_caddy(*command):
     command = ("sudo", "docker", "compose", "exec", "-T", "caddy", *command)
     return subprocess.run(
@@ -279,6 +287,7 @@ def main():
         try:
             deploy(directory)
             use(directory)
+            everything_returns_after_a_reboot()
         except BaseException:
             subprocess.run(["sudo", "docker", "compose", "ps", "--all"], cwd=ROOT)
             subprocess.run(["sudo", "docker", "compose", "logs", "--tail", "60"], cwd=ROOT)

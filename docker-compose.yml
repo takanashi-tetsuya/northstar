@@ -339,7 +339,9 @@ services:
       - api_control_secret
       - metrics_bearer_token
       - web_admin_gateway_token
-    restart: on-failure
+    # Docker does not start an on-failure service again after a reboot of the
+    # host, because the server ended cleanly. See ENABLE_XMPP_SERVICE_CONTROL.
+    restart: ${XMPP_RESTART_POLICY:-unless-stopped}
     stop_grace_period: 15s
     read_only: true
     tmpfs:

@@ -2847,8 +2847,14 @@ ran:
 
 A policy that always restarts (`Restart=always`, `unless-stopped`) restarts
 after `shutdown` too; use `on-failure` where `shutdown` must keep the node
-stopped. The bundled `docker-compose.yml` runs the `xmpp` service with
-`restart: on-failure` for this reason.
+stopped. With systemd that is enough, because an enabled unit starts at boot in
+any case. Docker, however, does not start an `on-failure` container again after
+a reboot of the host or a restart of the Docker service: the server ended
+cleanly, with status `0`. The bundled `docker-compose.yml` therefore runs the
+`xmpp` service with `unless-stopped`, and `shutdown` acts like `restart` there.
+Set `XMPP_RESTART_POLICY=on-failure` in `.env` if `shutdown` has to keep the
+node stopped, and have the host run `docker compose up -d` at boot, for example
+from a systemd unit.
 
 Welcome/MOTD delivery uses a 30-second PostgreSQL lease. The ledger is marked
 delivered only after the stanza enters the connection queue. A crash before

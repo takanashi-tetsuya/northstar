@@ -140,6 +140,10 @@ operators. This list contains all of them.
   minutes the server treated the old sessions as live: it did not answer a
   resumption and refused a login with the same resource. A single server now
   ends them when it starts (migration 0257).
+- Start the server of the Compose deployment again after a reboot of the host
+  or a restart of Docker (`restart: unless-stopped`). An XEP-0133 `shutdown`,
+  which is off by default, therefore acts like `restart` there;
+  `XMPP_RESTART_POLICY=on-failure` changes this.
 - Let a new connection take the place of an earlier one of the same account
   and resource, which often belongs to a network that is gone. The server
   refused the new one with a conflict until it noticed that the old one was

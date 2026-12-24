@@ -122,6 +122,9 @@ command if you use the published images.
   ORDER BY room, member.updated_at;
   SQL
   ```
+- If you go back to 0.2.0, a browser that has signed in to 0.3 is refused by the
+  older Web client until its site data is deleted. The device and the messages
+  it kept are lost then; other applications are not affected.
 - Do not restore a database backup that is older than the key of a browser: the
   Web client treats a key that the server does not list as removed and erases
   it, together with the messages it kept.

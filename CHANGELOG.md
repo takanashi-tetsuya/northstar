@@ -48,6 +48,10 @@ operators. This list contains all of them.
   until the fingerprints are compared. Changed keys still block, and once one
   device of a contact is verified, every new device of that contact needs
   confirmation.
+- Web client: ask before a new device of the own account can read along. A
+  notice shows its fingerprint and when it was first seen, and nothing is
+  encrypted to it until the user confirms it. A line in the conversation says
+  when a contact starts to use a new device.
 - Web client: exchange OMEMO messages with applications that only implement
   the older version 0.3 (`eu.siacs.conversations.axolotl`), such as Gajim
   2.6.0. Each device is addressed in the newest version it announces.

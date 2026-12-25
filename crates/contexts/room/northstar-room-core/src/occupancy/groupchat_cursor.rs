@@ -30,7 +30,9 @@ pub const GROUPCHAT_REGISTRATION_GRACE: std::time::Duration = std::time::Duratio
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GroupchatRouteKey {
     pub room_jid: String,
-    pub connection_id: Uuid,
+    /// It stays the same when the stream of the occupant is resumed on another
+    /// connection, and so does the cursor: nothing is taken for a duplicate
+    /// that the last connection did not get.
     pub cluster_epoch: Uuid,
 }
 
@@ -38,7 +40,6 @@ impl GroupchatRouteKey {
     pub fn of(identity: &LocalMucOccupantIdentity<'_>) -> Self {
         Self {
             room_jid: identity.room_jid.to_owned(),
-            connection_id: identity.connection_id,
             cluster_epoch: identity.cluster_epoch,
         }
     }
@@ -49,6 +50,7 @@ struct RouteCursor {
     room_id: Uuid,
     nick: String,
     full_jid: String,
+    connection_id: Uuid,
     delivered_through: i64,
     ahead: BTreeSet<i64>,
     pending_target: Option<i64>,
@@ -61,6 +63,7 @@ impl RouteCursor {
             room_id,
             nick: identity.nick.to_owned(),
             full_jid: identity.full_jid.to_owned(),
+            connection_id: identity.connection_id,
             delivered_through: through,
             ahead: BTreeSet::new(),
             pending_target: None,
@@ -117,6 +120,7 @@ pub struct GroupchatRepair {
     pub room_id: Uuid,
     pub nick: String,
     pub full_jid: String,
+    pub connection_id: Uuid,
     pub after: i64,
     pub through: i64,
 }
@@ -127,7 +131,7 @@ impl GroupchatRepair {
             room_jid: &self.key.room_jid,
             nick: &self.nick,
             full_jid: &self.full_jid,
-            connection_id: self.key.connection_id,
+            connection_id: self.connection_id,
             cluster_epoch: self.key.cluster_epoch,
         }
     }
@@ -182,6 +186,7 @@ impl MucGroupchatCursors {
             *cursor = RouteCursor::new(room_id, &identity, sequence - 1);
         }
         identity.nick.clone_into(&mut cursor.nick);
+        cursor.connection_id = identity.connection_id;
         let admission = cursor.record(sequence);
         match admission {
             GroupchatAdmission::Duplicate => self.duplicates.fetch_add(1, Ordering::Relaxed),
@@ -232,6 +237,7 @@ impl MucGroupchatCursors {
                     room_id: cursor.room_id,
                     nick: cursor.nick.clone(),
                     full_jid: cursor.full_jid.clone(),
+                    connection_id: cursor.connection_id,
                     after: cursor.delivered_through,
                     through: previous.min(cursor.delivered_through + GROUPCHAT_REPAIR_SPAN),
                 });
@@ -256,7 +262,7 @@ impl MucGroupchatCursors {
                     room_jid: &key.room_jid,
                     nick: &cursor.nick,
                     full_jid: &cursor.full_jid,
-                    connection_id: key.connection_id,
+                    connection_id: cursor.connection_id,
                     cluster_epoch: key.cluster_epoch,
                 })
         });

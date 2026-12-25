@@ -108,7 +108,10 @@ impl<A: ClusterAdapters> ClusterListenerSmMucTeardown<A> {
             self.redis.leave_muc(&occupant.room_jid).await?;
         }
         let globally_empty = self.redis.room_is_empty(&occupant.room_jid).await?;
-        let retirement = if globally_empty && remaining.is_empty() {
+        // The client may have signed in again and be about to rejoin. Should it not, the
+        // room ends when nobody has been in it for a day.
+        let returns = self.delivery.sessions.contains_key(&occupant.full_jid);
+        let retirement = if globally_empty && remaining.is_empty() && !returns {
             self.rooms.retire_empty_temporary_room(room).await?
         } else {
             None

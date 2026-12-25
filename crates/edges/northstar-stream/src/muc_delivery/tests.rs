@@ -6,15 +6,17 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use uuid::Uuid;
 
-/// An occupant on another server needs nothing from the database.
-struct NoRepository;
+/// Answers only the policy queries it is given decisions for.
+#[derive(Default)]
+struct NoRepository(Mutex<Vec<RoomDeliveryDecision>>);
 
 impl northstar_room_application::room_delivery_policy::RoomDeliveryPolicyReader for NoRepository {
     async fn read_room_delivery_policies(
         &self,
         _: &[RoomDeliveryPolicyQuery<'_>],
     ) -> anyhow::Result<Vec<RoomDeliveryDecision>> {
-        panic!("unexpected policy query")
+        let decision = self.0.lock().unwrap().pop();
+        Ok(vec![decision.expect("unexpected policy query")])
     }
 }
 
@@ -107,13 +109,10 @@ fn row() -> ClusterMucOutboxDelivery {
     }
 }
 
-#[tokio::test]
-async fn a_room_stanza_uses_the_outbox_budget_of_who_caused_it() {
-    const LOCAL: &str = "alice@local.test/phone";
-    const REMOTE: &str = "mallory@remote.test/phone";
-    let context = MucDeliveryContext {
-        repository: NoRepository,
-        receipt_claim: ClusterMucReceiptClaimService::new(NoRepository),
+fn context() -> MucDeliveryContext<NoRepository, NoRepository, Budgets> {
+    MucDeliveryContext {
+        repository: NoRepository::default(),
+        receipt_claim: ClusterMucReceiptClaimService::new(NoRepository::default()),
         local_domain: "local.test".to_owned(),
         sessions: Arc::default(),
         muc_occupants: Arc::default(),
@@ -129,15 +128,15 @@ async fn a_room_stanza_uses_the_outbox_budget_of_who_caused_it() {
         sm_max_unacked_stanzas: 8,
         sm_max_unacked_bytes: 4096,
         federation_outbox: Budgets::default(),
-    };
-    let recipient = MucOccupant {
+    }
+}
+
+fn occupant(endpoint: MucOccupantEndpoint) -> MucOccupant {
+    MucOccupant {
         full_jid: "carol@third.test/desk".to_owned(),
         room_jid: "room@conference.local.test".to_owned(),
         nick: "Carol".to_owned(),
-        endpoint: MucOccupantEndpoint::Federated {
-            authenticated_domain: "third.test".to_owned(),
-            connection_id: Uuid::nil(),
-        },
+        endpoint,
         affiliation: "member".to_owned(),
         role: "participant".to_owned(),
         room_non_anonymous: false,
@@ -146,12 +145,24 @@ async fn a_room_stanza_uses_the_outbox_budget_of_who_caused_it() {
         connection_id: Uuid::nil(),
         sm_session_id: None,
         payload: String::new(),
-    };
-    let stanza = || {
-        "<message xmlns='jabber:client' from='room@conference.local.test/Nick' \
-         type='groupchat'><body>hi</body></message>"
-            .to_owned()
-    };
+    }
+}
+
+fn stanza() -> String {
+    "<message xmlns='jabber:client' from='room@conference.local.test/Nick' \
+     type='groupchat'><body>hi</body></message>"
+        .to_owned()
+}
+
+#[tokio::test]
+async fn a_room_stanza_uses_the_outbox_budget_of_who_caused_it() {
+    const LOCAL: &str = "alice@local.test/phone";
+    const REMOTE: &str = "mallory@remote.test/phone";
+    let context = context();
+    let recipient = occupant(MucOccupantEndpoint::Federated {
+        authenticated_domain: "third.test".to_owned(),
+        connection_id: Uuid::nil(),
+    });
 
     for (sender, budget) in [
         (Some(LOCAL), OutboxBudget::Local),
@@ -195,4 +206,30 @@ async fn a_room_stanza_uses_the_outbox_budget_of_who_caused_it() {
         *context.federation_outbox.0.lock().unwrap(),
         [OutboxBudget::Local, OutboxBudget::PeerDelivery]
     );
+}
+
+/// The client did not come back in time, and the next maintenance pass removes it. The
+/// others in the room must not wait for it with every message.
+#[tokio::test(start_paused = true)]
+async fn an_occupant_whose_stream_is_over_does_not_delay_the_room() {
+    let context = context();
+    let sm_session_id = Uuid::from_u128(7);
+    let endpoint = Arc::new(SuspendedMucEndpoint::new_collecting(sm_session_id, 0, 0));
+    let mut recipient = occupant(MucOccupantEndpoint::Suspended(Arc::clone(&endpoint)));
+    recipient.sm_session_id = Some(sm_session_id);
+    context
+        .suspended_muc_sessions
+        .insert(sm_session_id, endpoint);
+    let key = northstar_room_core::stanza::muc_occupant_key(&recipient.room_jid, &recipient.nick);
+    context.muc_occupants.insert(key, recipient.clone());
+    context
+        .repository
+        .0
+        .lock()
+        .unwrap()
+        .push(RoomDeliveryDecision::StaleRoute);
+
+    let started = tokio::time::Instant::now();
+    assert!(!context.deliver_to_muc_occupant(&recipient, stanza()).await);
+    assert_eq!(started.elapsed(), Duration::ZERO);
 }

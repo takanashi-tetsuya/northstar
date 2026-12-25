@@ -158,6 +158,8 @@ MIGRATIONS = {
     "0262": ROOT / "migrations/0262_pubsub_publisher_shares.sql",
     "0263": ROOT / "migrations/0263_mix_peer_controls.sql",
     "0266": ROOT / "migrations/0266_stranger_shares.sql",
+    "0268": ROOT / "migrations/0268_replaced_and_suspended_streams.sql",
+    "0267": ROOT / "migrations/0267_stranger_share_corrections.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -166,6 +168,18 @@ MIGRATIONS = {
 # well as every newly introduced capability, while the canonical manifest keeps
 # ownership attributed to the migration that first introduced the identity.
 RESECURED_BY_MIGRATION = {
+    # Migration 0268 adds the scope of a replaced stream to its teardown, and
+    # ends a suspended stream whose queue is full.
+    "0268": {
+        "northstar_sm_queue_append_suspended(uuid,uuid,text,int8,int8)",
+        "northstar_sm_take_teardown(text,uuid,uuid,int8,text,uuid,int8)",
+    },
+    # Migration 0267 corrects who uses which part of an offline queue and
+    # deletes the invitations of a banned inviter.
+    "0267": {
+        "northstar_offline_queue_share(uuid,text)",
+        "northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8,text)",
+    },
     # Migration 0266 limits the open invitations of MIX participants and voids
     # those of a banned inviter.
     "0266": {
@@ -553,7 +567,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248|0250|0251|0252|0253|0254|0255|0256|0257|0262|0263|0266)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248|0250|0251|0252|0253|0254|0255|0256|0257|0262|0263|0266|0268)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1385,7 +1399,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248", "0250", "0251", "0252", "0253", "0254", "0255", "0256", "0257", "0262", "0263", "0266")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248", "0250", "0251", "0252", "0253", "0254", "0255", "0256", "0257", "0262", "0263", "0266", "0268")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -3004,6 +3018,17 @@ if not STRANGER_SHARE_RUNTIME <= by_workload["runtime"]:
     fail("the outbox enqueue and the offline queue rule must stay runtime")
 if not STRANGER_SHARE_PRIVATE <= by_workload["private"]:
     fail("the PubSub outbox subscriber rule must stay private")
+
+# Migration 0268: what another server sends to a resource joins the queue of its
+# suspended stream. The function finds the stream and leaves the rest to 0182.
+# The other one lists the streams of an account that others are sent something for.
+SM_RESOURCE_QUEUE_RUNTIME = {
+    "northstar_sm_queue_append_resource(uuid,text,text,text,uuid,text,bool,int8,int8)",
+    "northstar_sm_account_streams(text[],uuid[],bool)",
+}
+require_exact("suspended resource queue", by_origin["0268"], SM_RESOURCE_QUEUE_RUNTIME)
+if not SM_RESOURCE_QUEUE_RUNTIME <= by_workload["runtime"]:
+    fail("the queue of a suspended resource must stay runtime")
 
 # Migration 0226: the S2S and component outbox and its enqueue generation row.
 # Runtime keeps SELECT on both tables.

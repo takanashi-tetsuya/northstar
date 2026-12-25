@@ -19,8 +19,12 @@ use std::{
 use uuid::Uuid;
 
 mod authority;
+mod stored_message;
+mod waiting_messages;
 pub use authority::ReplayTarget;
 use authority::{handoff, handoff_pending, ReplayHandoff};
+pub use stored_message::{takes_offline_messages, StoredMessageOffer};
+pub use waiting_messages::offer_waiting_messages;
 
 const OUTBOUND_BACKPRESSURE_TIMEOUT: Duration = Duration::from_secs(5);
 const RECOVERY_AUTHORITY_HOLD_TIMEOUT: Duration = Duration::from_millis(750);
@@ -33,6 +37,24 @@ const BUSY_RETRY_MIN_DELAY: Duration = Duration::from_millis(40);
 const BUSY_RETRY_BASE_MAX_DELAY: Duration = Duration::from_millis(450);
 const BUSY_RETRY_JITTER_MAX_MILLIS: u64 = 50;
 const AVAILABILITY_POLL_INTERVAL: Duration = Duration::from_millis(50);
+// The connection before this one gives up its claims when it ends, which can
+// take a moment longer than the new login. Claims that nobody gives up expire,
+// and `offer_waiting_messages` finds their messages.
+const CLAIM_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_millis(300),
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(6),
+];
+
+/// How one pass over the offline queue ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ReplayEnd {
+    Complete,
+    /// Only messages are left that another connection has claimed.
+    Claimed,
+    Stopped,
+}
 
 #[derive(Clone)]
 struct AvailabilityFence {
@@ -111,7 +133,7 @@ async fn acquire_replay_session(
         }
         let started = match tokio::time::timeout_at(
             recovery_deadline,
-            service.start(route.clone(), explicit_cutoff),
+            service.start_recorded(route.clone(), explicit_cutoff, outbound.replay_record()),
         )
         .await
         {
@@ -184,7 +206,7 @@ async fn drain_offline(
     explicit_cutoff: Option<northstar_time::DateTime<northstar_time::Utc>>,
     availability: Option<&AvailabilityFence>,
     recovery: bool,
-) -> Result<(usize, bool)> {
+) -> Result<ReplayEnd> {
     let started =
         (!bind2_mam_catchup && target.live_hold.is_none()).then(|| outbound.hold_live_messages());
     let hold = target.live_hold.as_ref().or(started.as_ref());
@@ -217,7 +239,7 @@ async fn drain_leased_offline(
     explicit_cutoff: Option<northstar_time::DateTime<northstar_time::Utc>>,
     availability: Option<&AvailabilityFence>,
     recovery: bool,
-) -> Result<(usize, bool)> {
+) -> Result<ReplayEnd> {
     let recovery_deadline = tokio::time::Instant::now() + REPLAY_RECOVERY_DEADLINE;
     let work_deadline = recovery_deadline
         .checked_sub(REPLAY_CLEANUP_RESERVE)
@@ -238,7 +260,7 @@ async fn drain_leased_offline(
     )
     .await?
     else {
-        return Ok((0, false));
+        return Ok(ReplayEnd::Stopped);
     };
     let result = drain_owned_offline(
         service,
@@ -258,8 +280,12 @@ async fn drain_leased_offline(
             "offline replay owner lease release exceeded the recovery deadline"
         )),
     };
+    // A lease that could not be released is left to the end of the connection.
+    if released.is_ok() {
+        outbound.replay_record().finished(session.owner_token());
+    }
     match (result, released) {
-        (Ok(delivered), Ok(true)) => Ok(delivered),
+        (Ok(end), Ok(true)) => Ok(end),
         (Ok(_), Ok(false)) => anyhow::bail!("offline replay owner lease was lost before release"),
         (Ok(_), Err(error)) => Err(error).context("failed to release offline replay owner lease"),
         (Err(error), Ok(_)) => Err(error),
@@ -287,14 +313,13 @@ async fn drain_owned_offline(
     is_current: &(dyn Fn() -> bool + Send + Sync),
     recovery: bool,
     recovery_deadline: tokio::time::Instant,
-) -> Result<(usize, bool)> {
+) -> Result<ReplayEnd> {
     let work_deadline = recovery_deadline - REPLAY_CLEANUP_RESERVE;
     let budget = if recovery {
         RECOVERY_AUTHORITY_HOLD_TIMEOUT
     } else {
         OUTBOUND_BACKPRESSURE_TIMEOUT
     };
-    let mut delivered = 0;
     'pages: while is_current() && tokio::time::Instant::now() < work_deadline {
         let selected_privacy = target.selected_privacy();
         let page_current = || is_current() && target.selection_is(&selected_privacy);
@@ -307,20 +332,27 @@ async fn drain_owned_offline(
         } else {
             work_deadline
         };
+        let page_claim = Uuid::new_v4();
+        outbound
+            .replay_record()
+            .claiming(session.recipient_id(), page_claim);
         let claimed = tokio::time::timeout_at(
             claim_deadline,
-            service.claim_current_page(session, page_authority, bind2_mam_catchup),
+            service.claim_current_page(session, page_authority, page_claim, bind2_mam_catchup),
         )
         .await;
         let page = match claimed {
             Ok(Ok(AuthorizedReplayClaim::Claimed(page))) => page,
             Ok(Ok(AuthorizedReplayClaim::Empty)) if is_current() && !page_current() => continue,
-            Ok(Ok(AuthorizedReplayClaim::Empty)) => return Ok((delivered, page_current())),
+            Ok(Ok(AuthorizedReplayClaim::Empty)) if page_current() => {
+                return Ok(ReplayEnd::Complete)
+            }
+            Ok(Ok(AuthorizedReplayClaim::Empty)) => return Ok(ReplayEnd::Stopped),
+            Ok(Ok(AuthorizedReplayClaim::PendingClaims)) => return Ok(ReplayEnd::Claimed),
             Ok(Ok(AuthorizedReplayClaim::StaleRoute)) if is_current() && !page_current() => {
                 continue
             }
-            Ok(Ok(AuthorizedReplayClaim::StaleRoute | AuthorizedReplayClaim::PendingClaims))
-            | Err(_) => return Ok((delivered, false)),
+            Ok(Ok(AuthorizedReplayClaim::StaleRoute)) | Err(_) => return Ok(ReplayEnd::Stopped),
             Ok(Ok(AuthorizedReplayClaim::LeaseLost)) => {
                 anyhow::bail!("offline replay owner lease expired before page claim")
             }
@@ -367,8 +399,7 @@ async fn drain_owned_offline(
                 }
             };
             match result {
-                Ok(ReplayHandoff::Queued) => delivered += 1,
-                Ok(ReplayHandoff::Suppressed) => {}
+                Ok(ReplayHandoff::Queued | ReplayHandoff::Suppressed) => {}
                 outcome => {
                     release_unsent_suffix(
                         service,
@@ -386,24 +417,60 @@ async fn drain_owned_offline(
                         ReplayHandoff::Stopped | ReplayHandoff::Backpressured => {}
                         ReplayHandoff::Queued | ReplayHandoff::Suppressed => unreachable!(),
                     }
-                    return Ok((delivered, false));
+                    return Ok(ReplayEnd::Stopped);
                 }
             }
         }
     }
-    Ok((delivered, false))
+    Ok(ReplayEnd::Stopped)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the post-presence replay task captures one immutable availability generation and its complete policy snapshot"
-)]
+/// Replay again what another connection had claimed when a new one read the
+/// queue: mostly the one before it, which ended in the middle of its own
+/// replay. Live messages go first meanwhile.
+async fn drain_released_claims(
+    service: &ReplayService<impl ReplayAuthorityRepository>,
+    outbound: &crate::outbound::OutboundSender,
+    target: ReplayTarget,
+    availability: &AvailabilityFence,
+) -> Result<()> {
+    let target = target.with_live_hold(None);
+    let closed = outbound.backpressure_disconnect();
+    for delay in CLAIM_RETRY_DELAYS {
+        tokio::select! {
+            () = tokio::time::sleep(delay) => {}
+            () = closed.cancelled() => return Ok(()),
+        }
+        if !target.current() || !availability.current() {
+            return Ok(());
+        }
+        let end = drain_offline(
+            service,
+            outbound,
+            &target,
+            false,
+            None,
+            Some(availability),
+            false,
+        )
+        .await?;
+        if end != ReplayEnd::Claimed {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Replay to a resource on its first available presence: the offline queue,
+/// unless the priority is negative (no cutoff), and pending subscriptions.
+///
+/// This includes Bind 2 clients. [`replay_bind2_offline`] has removed what
+/// they read from their archive, so the queue holds only messages stored
+/// since the bind, and the client may have read its archive before those.
 pub async fn replay_newly_available_resource(
     service: ReplayService<impl ReplayAuthorityRepository>,
     outbound: crate::outbound::OutboundSender,
     target: ReplayTarget,
-    bind2_mam_catchup: bool,
-    include_offline: bool,
     available: Arc<AtomicBool>,
     availability_generation: Arc<AtomicU64>,
     expected_generation: u64,
@@ -418,24 +485,30 @@ pub async fn replay_newly_available_resource(
     if !target.current() || !availability.current() {
         return;
     }
-    if include_offline {
-        if let Err(error) = drain_offline(
+    let mut offline = Ok(ReplayEnd::Complete);
+    if offline_replay_cutoff.is_some() {
+        offline = drain_offline(
             &service,
             &outbound,
             &target,
-            bind2_mam_catchup,
+            false,
             offline_replay_cutoff,
             Some(&availability),
             false,
         )
-        .await
-        {
-            tracing::warn!(?error, %recipient_id, "durable offline replay stopped; unacknowledged rows remain retryable");
-            return;
-        }
+        .await;
     }
-
+    // A request to subscribe has its own store and does not depend on the
+    // offline queue.
     replay_pending_subscriptions(&service, &outbound, &target, &availability, None).await;
+    if matches!(offline, Ok(ReplayEnd::Claimed)) {
+        offline = drain_released_claims(&service, &outbound, target, &availability)
+            .await
+            .map(|()| ReplayEnd::Complete);
+    }
+    if let Err(error) = offline {
+        tracing::warn!(?error, %recipient_id, "durable offline replay stopped; unacknowledged rows remain retryable");
+    }
 }
 
 /// Replay the pending subscription requests of one available resource in
@@ -574,7 +647,8 @@ pub(crate) async fn replay_resumed_offline(
     if !availability.current() {
         return;
     }
-    if let Err(error) = drain_offline(
+    let recipient_id = target.route.recipient_id;
+    let mut offline = drain_offline(
         &service,
         &outbound,
         &target,
@@ -583,9 +657,14 @@ pub(crate) async fn replay_resumed_offline(
         Some(&availability),
         false,
     )
-    .await
-    {
-        tracing::warn!(?error, recipient_id = %target.route.recipient_id, "offline delivery failed after SM resume; durable rows remain retryable");
+    .await;
+    if matches!(offline, Ok(ReplayEnd::Claimed)) {
+        offline = drain_released_claims(&service, &outbound, target, &availability)
+            .await
+            .map(|()| ReplayEnd::Complete);
+    }
+    if let Err(error) = offline {
+        tracing::warn!(?error, %recipient_id, "offline delivery failed after SM resume; durable rows remain retryable");
     }
 }
 
@@ -625,16 +704,13 @@ pub async fn replay_newly_nonnegative_resource(
 /// only the durable offline queue for this exact, already-available resource;
 /// pending subscription presence and XEP-0198 resume stanzas have independent
 /// owners. The caller's route predicate is rechecked across every PG await
-/// and immediately before the bounded outbound queue accepts a stanza.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "recovery carries the exact route, availability epoch, privacy selection, and PG cutoff"
-)]
+/// and immediately before the bounded outbound queue accepts a stanza. A
+/// Bind 2 client gets the rows as well: it read its archive when it bound,
+/// and these messages were stored later.
 pub async fn replay_after_cluster_reconciliation(
     service: ReplayService<impl ReplayAuthorityRepository>,
     outbound: crate::outbound::OutboundSender,
     target: ReplayTarget,
-    bind2_mam_catchup: bool,
     available: Arc<AtomicBool>,
     availability_generation: Arc<AtomicU64>,
     expected_generation: u64,
@@ -652,14 +728,14 @@ pub async fn replay_after_cluster_reconciliation(
         &service,
         &outbound,
         &target,
-        bind2_mam_catchup,
+        false,
         Some(cutoff),
         Some(&availability),
         true,
     )
     .await
     {
-        Ok((_, completed)) => completed,
+        Ok(end) => end == ReplayEnd::Complete,
         Err(error) => {
             tracing::warn!(?error, recipient_id = %target.route.recipient_id, full_jid = %target.route.full_jid,
                 "cluster recovery offline replay stopped; durable rows remain retryable");

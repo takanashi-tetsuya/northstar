@@ -62,6 +62,7 @@ impl<R: SmSuspensionRepository, C: SmSuspensionCluster> SmSuspensionContext<R, C
 
     pub async fn mark_suspended_muc_durable(
         &self,
+        connection_id: uuid::Uuid,
         endpoints: Vec<Arc<SuspendedMucEndpoint>>,
     ) -> bool {
         let mut complete = true;
@@ -81,6 +82,9 @@ impl<R: SmSuspensionRepository, C: SmSuspensionCluster> SmSuspensionContext<R, C
                 continue;
             }
             let mut buffer = endpoint.buffer.lock().await;
+            if !buffer.is_decided_by(connection_id) {
+                continue;
+            }
             let sm_session_id = endpoint.sm_session_id;
             let repository = &self.repository;
             let max_stanzas = self.limits.max_stanzas;
@@ -224,25 +228,39 @@ impl<R: SmSuspensionRepository, C: SmSuspensionCluster> SmSuspensionContext<R, C
         complete
     }
 
-    pub async fn seal_suspended_muc_endpoints(&self, endpoints: &[Arc<SuspendedMucEndpoint>]) {
+    pub async fn seal_suspended_muc_endpoints(
+        &self,
+        connection_id: uuid::Uuid,
+        endpoints: &[Arc<SuspendedMucEndpoint>],
+    ) {
         let mut seen = HashSet::new();
         for endpoint in endpoints {
             if seen.insert(Arc::as_ptr(endpoint) as usize) {
-                seal_suspended_muc_buffer(endpoint).await;
+                seal_suspended_muc_buffer(endpoint, connection_id).await;
             }
         }
     }
 
-    pub fn retain_suspended_sm_capacity(
+    pub async fn retain_suspended_sm_capacity(
         &self,
+        connection_id: uuid::Uuid,
         endpoints: &[Arc<SuspendedMucEndpoint>],
         capacity: northstar_session_application::sm_capacity::SmCapacityLease,
     ) {
-        crate::local_routes::suspended_muc::retain_suspended_sm_capacity(endpoints, capacity);
+        for endpoint in endpoints {
+            let buffer = endpoint.buffer.lock().await;
+            if buffer.is_decided_by(connection_id) {
+                crate::local_routes::suspended_muc::retain_suspended_sm_capacity(
+                    std::slice::from_ref(endpoint),
+                    capacity.clone(),
+                );
+            }
+        }
     }
 
     pub async fn snapshot_suspended_muc_for_disconnect(
         &self,
+        connection_id: uuid::Uuid,
         endpoints: &[Arc<SuspendedMucEndpoint>],
         snapshot: &mut northstar_session_application::sm::SmSessionSnapshot,
     ) -> anyhow::Result<()> {
@@ -261,6 +279,9 @@ impl<R: SmSuspensionRepository, C: SmSuspensionCluster> SmSuspensionContext<R, C
             return Ok(());
         };
         let mut buffer = endpoint.buffer.lock().await;
+        if !buffer.is_decided_by(connection_id) {
+            return Ok(());
+        }
         match buffer.phase.clone() {
             SuspendedMucPhase::Collecting
             | SuspendedMucPhase::Waiting
@@ -423,7 +444,10 @@ mod tests {
         }
         assert!(
             !first
-                .mark_suspended_muc_durable(vec![Arc::clone(&endpoint), Arc::clone(&endpoint)])
+                .mark_suspended_muc_durable(
+                    Uuid::nil(),
+                    vec![Arc::clone(&endpoint), Arc::clone(&endpoint)]
+                )
                 .await
         );
         let pending_source = {
@@ -446,7 +470,11 @@ mod tests {
             &endpoint,
             suspended.get(&session_id).unwrap().value()
         ));
-        assert!(second.mark_suspended_muc_durable(endpoints).await);
+        assert!(
+            second
+                .mark_suspended_muc_durable(Uuid::nil(), endpoints)
+                .await
+        );
         let buffer = endpoint.buffer.lock().await;
         assert!(matches!(buffer.phase, SuspendedMucPhase::Durable));
         assert!(buffer.stanzas.is_empty());

@@ -47,6 +47,7 @@ pub trait SessionMucHost: Send + Sync + 'static {
     fn begin_suspended_muc_resume(
         &self,
         endpoints: &[Arc<SuspendedMucEndpoint>],
+        capacity: &northstar_session_application::sm_capacity::SmCapacityLease,
         base_stanzas: usize,
         base_bytes: usize,
     ) -> impl std::future::Future<Output = bool> + Send;
@@ -74,12 +75,14 @@ pub trait SessionMucHost: Send + Sync + 'static {
     /// See `ServerNode::mark_suspended_muc_durable`.
     fn mark_suspended_muc_durable(
         &self,
+        connection_id: uuid::Uuid,
         endpoints: Vec<Arc<SuspendedMucEndpoint>>,
     ) -> impl std::future::Future<Output = bool> + Send;
     /// See `local_routes::suspended_muc::pause_suspended_muc_delivery`.
     fn pause_suspended_muc_delivery(
         &self,
         sm_session_id: uuid::Uuid,
+        connection_id: uuid::Uuid,
     ) -> impl std::future::Future<Output = Vec<Arc<SuspendedMucEndpoint>>> + Send;
     /// Reattach only memberships that can still be proven valid. Existing
     /// suspended actors are swapped in place; after a process restart a new
@@ -94,6 +97,7 @@ pub trait SessionMucHost: Send + Sync + 'static {
     /// See `ServerNode::seal_suspended_muc_endpoints`.
     fn seal_suspended_muc_endpoints(
         &self,
+        connection_id: uuid::Uuid,
         endpoints: &[Arc<SuspendedMucEndpoint>],
     ) -> impl std::future::Future<Output = ()> + Send;
     fn refresh_muc_occupant_activity(

@@ -68,10 +68,11 @@ of the delivering process. Later notifications for the same recipient wait
 behind it and do not wait again. A session that exists but does not take the
 notification (a full queue, a presence state the subscriber did not choose)
 keeps all attempts. A notification for another server is handed to the
-federation outbox. When that has no room for the domain five times in about half
-a minute, or when this server does not federate with the domain, the
-notification is dropped: a server that is gone fills its own queue and not the
-share of the publisher.
+federation outbox. When the queue to that domain has no room and the
+notification has waited for 30 seconds, or when this server does not federate
+with the domain, the notification is dropped: a server that is gone fills its
+own queue and not the share of the publisher. When the federation outbox as a
+whole is full, the notification keeps all attempts.
 Expired rows and rows reaching the attempt limit move to dead-letter metadata.
 Payload-binding failures are terminal immediately.
 

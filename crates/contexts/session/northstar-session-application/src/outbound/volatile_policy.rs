@@ -8,6 +8,9 @@ pub(super) trait VolatilePolicySink: OrderedOutboundSink<OutboundItem> {
     /// Whether the transport has taken every accepted stanza.
     fn is_drained(&self) -> bool;
 
+    /// Whether the transport takes nothing more.
+    fn is_closed(&self) -> bool;
+
     fn enqueue_with_policy<'a>(
         &'a self,
         item: OutboundItem,

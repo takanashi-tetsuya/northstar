@@ -5,9 +5,12 @@ use super::*;
 use northstar_message_application::messaging::invitation_admission::DirectInvitation;
 use northstar_message_core::retraction::InvalidPersonalRetraction;
 use northstar_message_core::{ActorGenerationFence, DirectMessagePolicy, PrivacySelection};
+use northstar_stream::away_streams::AwayStreams;
+use northstar_stream::suspended_resource::ResourceStanza;
 use std::ops::ControlFlow;
 
 use self::invitation_admission::GrantDelivery;
+use crate::away_message::{offer_to_suspended, only_for_its_resource, OfferedMessage};
 
 mod carbons;
 mod durable_commit;
@@ -300,7 +303,25 @@ pub async fn message<S: MessageSession>(
     // sanitized client payload (without random server stanza-ids) is the
     // collision-safe replay value.
     let origin_id = original_direct.origin_id.as_deref();
+    // The resource is away, and nobody else has the message for it.
+    let direct_delivery_mode = direct_delivery_mode(root);
+    let kept_by_suspended = !bare_target
+        && !spool_only_now
+        && targets.is_empty()
+        && !remote_route_exists
+        && only_for_its_resource(message_type, direct_delivery_mode)
+        && state
+            .hand_to_away_stream(ResourceStanza {
+                account_id: recipient.id,
+                full_jid: to,
+                sender: from,
+                room: None,
+                stanza: recipient_delivery,
+                screened: false,
+            })
+            .await;
     let exact_full_target_can_route = bare_target
+        || kept_by_suspended
         || message_type == "chat"
         || !targets.is_empty()
         || (!spool_only_now && state.personal_message_remote_resource_exists(to).await);
@@ -341,7 +362,6 @@ pub async fn message<S: MessageSession>(
         && matches!(message_type, "normal" | "chat")
         && exact_full_target_can_route
         && !personal_retraction;
-    let direct_delivery_mode = direct_delivery_mode(root);
     if let Some(action) = durable_commit::commit(
         session,
         state,
@@ -424,7 +444,11 @@ pub async fn message<S: MessageSession>(
         None
     };
     session.enter_frame_stage(MessageFrameStage::Routing);
-    let outcome = if let Some(live) = prepared_live {
+    let outcome = if kept_by_suspended {
+        DirectRouteOutcome::Routed {
+            accepted_full_jid: Some(to.to_owned()),
+        }
+    } else if let Some(live) = prepared_live {
         live.route_with(state, &targets).await?
     } else {
         let route_request = DirectRouteRequest {
@@ -447,7 +471,7 @@ pub async fn message<S: MessageSession>(
         DirectMessageRouter::route(state, route_request).await?
     };
     let route_outcome::LiveRoute {
-        delivered,
+        mut delivered,
         accepted_full_jid: delivered_key,
     } = match route_outcome::settle(session, root, outcome, &mut message_admission_lease).await {
         ControlFlow::Continue(route) => route,
@@ -455,6 +479,18 @@ pub async fn message<S: MessageSession>(
     };
 
     session.enter_frame_stage(MessageFrameStage::Followup);
+    delivered |= offer_to_suspended(
+        state,
+        OfferedMessage {
+            root,
+            from,
+            to,
+            stanza: recipient_delivery,
+            delivered,
+            accepted_full_jid: delivered_key.as_deref(),
+        },
+    )
+    .await;
     let carbon_origin = carbons::origin(session);
     let carbon_primary = delivered_key.as_deref().map(CarbonExclusion::FullJid);
     let (mut sent_carbons, received_carbons) = if delivered {

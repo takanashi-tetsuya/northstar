@@ -22,6 +22,7 @@ pub(crate) use self::affiliation_capabilities::{
     remove_affiliation, set_affiliation, AffiliationLock, AffiliationPrincipal,
 };
 pub use self::history::*;
+pub(crate) use self::lifecycle_effects::abandoned_temporary_rooms;
 pub use self::lifecycle_effects::{muc_departed_room, sm_teardown_muc_observers};
 pub use self::membership::*;
 pub use self::nick_conflict::backfill_muc_nick_keys;

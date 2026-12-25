@@ -12,7 +12,7 @@ use northstar_room_application::muc_service::groupchat_repair::{
 use northstar_room_application::muc_service::MucGroupchatRepairRepository;
 use northstar_room_core::occupancy::{GroupchatRepair, LocalMucOccupantIdentity};
 use northstar_runtime::workers::WorkerHeartbeat;
-use northstar_stream::local_routes::muc_table::with_local_muc_occupant_exact;
+use northstar_stream::local_routes::muc_table::local_muc_occupancy_in;
 use northstar_telemetry::cluster_reliability_counters::{record, ReliabilityCounter};
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,14 +36,11 @@ struct Sink<'a, A: ClusterAdapters> {
 
 impl<A: ClusterAdapters> GroupchatRepairSink for Sink<'_, A> {
     fn is_live(&self, identity: LocalMucOccupantIdentity<'_>) -> bool {
-        with_local_muc_occupant_exact(&self.endpoints.occupants, identity, |_| ()).is_some()
+        local_muc_occupancy_in(&self.endpoints.occupants, identity).is_some()
     }
 
     async fn deliver(&self, route: &GroupchatRepair, stanza: String, real_sender: &str) -> bool {
-        let Some(occupant) =
-            with_local_muc_occupant_exact(&self.endpoints.occupants, route.identity(), |current| {
-                current.clone()
-            })
+        let Some(occupant) = local_muc_occupancy_in(&self.endpoints.occupants, route.identity())
         else {
             return false;
         };

@@ -8,6 +8,7 @@ use northstar_room_application::muc_service::{
 pub(super) struct CommittedJoin<H: MucHost> {
     pub(super) occupant: Occupant<H>,
     pub(super) serializable: SerializableMucOccupant,
+    pub(super) operation_id: uuid::Uuid,
     pub(super) cluster_event_id: Option<String>,
     pub(super) projection: Option<Box<MucJoinProjection>>,
 }
@@ -136,14 +137,6 @@ pub(super) async fn commit_join<S: MucSession>(
     super::projection::remove_replaced_occupant(session.host(), room_jid, &committed);
     super::projection::apply_committed_join(&mut occupant, room, &committed)?;
     let cluster_event_id = Some(cluster_operation_id.to_string());
-    if let Err(error) = session
-        .host()
-        .wake_committed_muc_operation(cluster_operation_id)
-        .await
-    {
-        tracing::warn!(?error, %room_jid, operation_id=%cluster_operation_id,
-                "MUC join committed; signed wake failed and PostgreSQL polling will catch up");
-    }
     if session.host().muc_redis_transport_enabled() {
         let effective_capacity = committed.max_occupants as usize
             + usize::from(matches!(occupant.affiliation.as_str(), "owner" | "admin")) * 10;
@@ -174,6 +167,7 @@ pub(super) async fn commit_join<S: MucSession>(
     Ok(JoinStep::Next(CommittedJoin {
         serializable: SerializableMucOccupant::from(&occupant),
         occupant,
+        operation_id: cluster_operation_id,
         cluster_event_id,
         projection,
     }))

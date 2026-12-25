@@ -27,6 +27,7 @@ use northstar_xmpp_types::jid::CanonicalJid;
 use roxmltree::Document;
 use serde_json::Value;
 use std::sync::atomic::Ordering;
+use uuid::Uuid;
 
 pub(in crate::listener) fn is_federated_presence_control(json: &Value) -> bool {
     let control = &json["exact_control"];
@@ -111,6 +112,8 @@ pub(crate) async fn deliver_control(
 #[derive(Debug, Default)]
 pub(crate) struct FederatedPresenceDelivery {
     pub(crate) delivered: usize,
+    /// The selected connections that ended before they took the stanza.
+    pub(crate) missed: Vec<Uuid>,
     pub(crate) status: Option<ProbeStatus>,
 }
 
@@ -225,14 +228,23 @@ where
                     .transpose()?;
                 let available_only = target.resourcepart().is_none() || subscription;
                 let roster_only = subscription && kind != Some("subscribe");
-                self.forward(
-                    request,
-                    &candidates,
-                    available_only,
-                    roster_only,
-                    pending.as_ref(),
-                )
-                .await
+                let mut delivery = self
+                    .forward(
+                        request,
+                        &candidates,
+                        available_only,
+                        roster_only,
+                        pending.as_ref(),
+                    )
+                    .await?;
+                let gone = control.expected_connections.values().filter(|connection| {
+                    let is_it = |candidate: &ProbeCandidate| {
+                        candidate.route.exact.connection_id == **connection
+                    };
+                    !candidates.iter().any(is_it)
+                });
+                delivery.missed.extend(gone);
+                Ok(delivery)
             }
             ExactControlKind::CurrentPresenceReplay if kind == Some("unavailable") => {
                 self.revoke(request, &candidates).await?;
@@ -288,6 +300,7 @@ where
         pending: Option<&PendingPresenceReplay>,
     ) -> Result<FederatedPresenceDelivery> {
         let mut delivered = 0;
+        let mut missed = Vec::new();
         for candidate in candidates
             .iter()
             .filter(|candidate| !available_only || candidate.available)
@@ -297,7 +310,10 @@ where
             let epoch = self.sessions.with_exact_message_route(&exact, |session| {
                 session.availability_generation.load(Ordering::Acquire)
             });
-            let Some(epoch) = epoch else { continue };
+            let Some(epoch) = epoch else {
+                missed.push(exact.connection_id);
+                continue;
+            };
             if !self
                 .presence
                 .read_communication_policy(&route.policy(request.sender, PolicyDirection::Inbound))
@@ -337,9 +353,9 @@ where
                     || (available_only && !session.available.load(Ordering::Acquire))
                     || (roster_only && !session.roster_requested.load(Ordering::Acquire))
                 {
-                    return false;
+                    return (false, false);
                 }
-                if let Some(pending) = pending {
+                let taken = if let Some(pending) = pending {
                     let live = LiveSubscription::record(&stanza);
                     deliver_pending_subscription(
                         session,
@@ -350,12 +366,18 @@ where
                     )
                 } else {
                     session.sender.try_send(stanza).is_ok()
-                }
+                };
+                (taken, !taken && session.sender.is_closed())
             });
-            delivered += usize::from(accepted == Some(true));
+            let (taken, ended) = accepted.unwrap_or((false, true));
+            delivered += usize::from(taken);
+            if ended {
+                missed.push(exact.connection_id);
+            }
         }
         Ok(FederatedPresenceDelivery {
             delivered,
+            missed,
             status: None,
         })
     }
@@ -452,6 +474,7 @@ where
         );
         Ok(FederatedPresenceDelivery {
             delivered: 0,
+            missed: Vec::new(),
             status: explicit.then_some(status),
         })
     }

@@ -235,13 +235,6 @@ pub(super) async fn join(
     crate::muc::join::projection::remove_replaced_occupant(state, &room_jid, &committed);
     crate::muc::join::projection::apply_committed_join(&mut occupant, &mut room, &committed)?;
     let cluster_event_id = Some(cluster_operation_id.to_string());
-    if let Err(error) = state
-        .wake_committed_muc_operation(cluster_operation_id)
-        .await
-    {
-        tracing::warn!(?error, %room_jid, operation_id=%cluster_operation_id,
-            "federated MUC join committed; signed wake failed and PostgreSQL polling will catch up");
-    }
     if state.federated_muc_redis_transport_enabled() {
         let effective_capacity = committed.max_occupants as usize
             + usize::from(matches!(occupant.affiliation.as_str(), "owner" | "admin")) * 10;
@@ -275,6 +268,14 @@ pub(super) async fn join(
         Vec::new()
     };
     let publication = state.publish_local_muc_join_if_vacant(&occupant);
+    // Not before the publication, as for a local occupant.
+    if let Err(error) = state
+        .wake_committed_muc_operation(cluster_operation_id)
+        .await
+    {
+        tracing::warn!(?error, %room_jid, operation_id=%cluster_operation_id,
+            "federated MUC join committed; signed wake failed and PostgreSQL polling will catch up");
+    }
     if publication != northstar_room_core::occupancy::LocalMucJoinPublication::Published
         && publication == northstar_room_core::occupancy::LocalMucJoinPublication::Occupied
     {

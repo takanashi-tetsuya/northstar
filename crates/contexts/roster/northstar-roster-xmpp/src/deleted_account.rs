@@ -106,6 +106,8 @@ mod tests {
     #[derive(Default)]
     struct Routes(Mutex<Vec<Routed>>);
 
+    impl northstar_stream::away_streams::AwayStreams for Routes {}
+
     impl RosterRemovalPresenceRoutes for Routes {
         fn removal_presence_sessions(&self, target_bare: &str) -> Vec<(String, OnlineSession)> {
             self.0

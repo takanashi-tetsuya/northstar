@@ -62,11 +62,10 @@ impl GroupchatRepairSink for Sink {
     }
 
     async fn deliver(&self, route: &GroupchatRepair, stanza: String, real_sender: &str) -> bool {
-        self.delivered.lock().unwrap().push((
-            route.key.connection_id,
-            stanza,
-            real_sender.to_owned(),
-        ));
+        self.delivered
+            .lock()
+            .unwrap()
+            .push((route.connection_id, stanza, real_sender.to_owned()));
         true
     }
 }

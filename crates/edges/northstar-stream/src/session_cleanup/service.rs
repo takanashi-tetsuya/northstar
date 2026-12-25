@@ -41,11 +41,13 @@ pub use terminal::TerminalPresenceCleanup;
 pub trait SessionCleanupPorts: TerminalPresenceCleanup {
     fn snapshot_suspended_muc_for_disconnect(
         &self,
+        connection_id: Uuid,
         endpoints: &[Arc<SuspendedMucEndpoint>],
         snapshot: &mut northstar_session_application::sm::SmSessionSnapshot,
     ) -> impl Future<Output = Result<()>> + Send;
     fn seal_suspended_muc_endpoints(
         &self,
+        connection_id: Uuid,
         endpoints: &[Arc<SuspendedMucEndpoint>],
     ) -> impl Future<Output = ()> + Send;
     fn mark_memory_invariant_failure(&self);
@@ -59,6 +61,7 @@ pub trait SessionCleanupPorts: TerminalPresenceCleanup {
     ) -> impl Future<Output = Result<bool>> + Send;
     fn mark_suspended_muc_durable(
         &self,
+        connection_id: Uuid,
         endpoints: Vec<Arc<SuspendedMucEndpoint>>,
     ) -> impl Future<Output = bool> + Send;
     fn queue_promotion(
@@ -416,8 +419,11 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                         deadline,
                         "snapshot-suspended-muc",
                         CleanupRecovery::LeaseOrEpoch,
-                        self.ports
-                            .snapshot_suspended_muc_for_disconnect(&endpoints, &mut exact_snapshot),
+                        self.ports.snapshot_suspended_muc_for_disconnect(
+                            work.connection_id,
+                            &endpoints,
+                            &mut exact_snapshot,
+                        ),
                         &mut report,
                     )
                     .await
@@ -427,7 +433,9 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                     // snapshot helper validates before changing phase. Keep
                     // the legacy two-step durable fallback available for this
                     // invariant/error path rather than dropping either owner.
-                    self.ports.seal_suspended_muc_endpoints(&endpoints).await;
+                    self.ports
+                        .seal_suspended_muc_endpoints(work.connection_id, &endpoints)
+                        .await;
                 }
                 let snapshot_bytes = exact_snapshot.resident_bytes().unwrap_or(usize::MAX);
                 if capacity
@@ -436,7 +444,9 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                 {
                     report.failed("suspend-sm-memory-admission", CleanupRecovery::LeaseOrEpoch);
                     self.ports.mark_memory_invariant_failure();
-                    self.ports.seal_suspended_muc_endpoints(&endpoints).await;
+                    self.ports
+                        .seal_suspended_muc_endpoints(work.connection_id, &endpoints)
+                        .await;
                     let _ = self
                         .step(
                             deadline,
@@ -478,7 +488,7 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                                 CleanupRecovery::LeaseOrEpoch,
                                 async move {
                                     anyhow::ensure!(
-                                        promotion_ports.mark_suspended_muc_durable(promotion_endpoints).await,
+                                        promotion_ports.mark_suspended_muc_durable(work.connection_id, promotion_endpoints).await,
                                         "one or more suspended MUC projections require reconciliation"
                                     );
                                     Ok(())
@@ -511,10 +521,6 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                                         )
                                         .await;
                                 }
-                            } else if let Some(capacity) = capacity.take() {
-                                crate::local_routes::suspended_muc::retain_suspended_sm_capacity(
-                                    &endpoints, capacity,
-                                );
                             }
                             // The SM row is already durable. If promotion times
                             // out or PostgreSQL rejects a MUC suffix, state keeps
@@ -524,7 +530,9 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                             // loss. Expiry/revocation remains the terminal owner.
                         }
                         Some(false) => {
-                            self.ports.seal_suspended_muc_endpoints(&endpoints).await;
+                            self.ports
+                                .seal_suspended_muc_endpoints(work.connection_id, &endpoints)
+                                .await;
                             if !report
                                 .failures
                                 .iter()
@@ -534,7 +542,9 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                             }
                         }
                         None => {
-                            self.ports.seal_suspended_muc_endpoints(&endpoints).await;
+                            self.ports
+                                .seal_suspended_muc_endpoints(work.connection_id, &endpoints)
+                                .await;
                             let queued = self.ports.queue_suspension(
                                 account.clone(),
                                 work.connection_id,
@@ -565,7 +575,9 @@ impl<P: SessionCleanupPorts> SessionCleanupService<P> {
                 }
             } else {
                 report.failed("suspend-sm-missing-account", CleanupRecovery::LeaseOrEpoch);
-                self.ports.seal_suspended_muc_endpoints(&endpoints).await;
+                self.ports
+                    .seal_suspended_muc_endpoints(work.connection_id, &endpoints)
+                    .await;
             }
         }
 

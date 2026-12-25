@@ -7,6 +7,7 @@ mod directed_ports;
 mod subscription;
 mod withdrawal;
 
+pub(crate) use self::current::render_current;
 pub use self::current::{answer_local_probe, replay_to_captured_routes, send_current_availability};
 pub use self::directed::{
     deliver_directed_presence, deliver_exact_directed, DirectedDelivery, DirectedDeliveryResult,

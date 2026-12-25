@@ -773,6 +773,11 @@ impl StreamSession for RecordingSession {
     async fn checkpoint_sm(&mut self) -> Result<()> {
         panic!("no SM session was installed");
     }
+    async fn keep_unsent(&mut self, queue: &mut mpsc::Receiver<OutboundItem>) {
+        queue.close();
+        while queue.try_recv().is_ok() {}
+    }
+
     async fn finalize(&mut self) {
         self.trace.push(NativeEvent::Finalize(CONNECTION));
         self.finalize_release.cancelled().await;

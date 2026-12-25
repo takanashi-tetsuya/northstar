@@ -120,6 +120,25 @@ fn an_untracked_route_starts_at_its_first_sequence() {
 }
 
 #[test]
+fn a_resumed_stream_keeps_its_cursor() {
+    let cursors = MucGroupchatCursors::default();
+    cursors.register(identity(1), room(), 0);
+    let resumed = LocalMucOccupantIdentity {
+        connection_id: Uuid::from_u128(9),
+        ..identity(1)
+    };
+    // 2 reaches the new connection before 1, which was on its way during the
+    // resume.
+    assert!(cursors.admit(resumed, room(), 2).deliver());
+    assert!(cursors.admit(resumed, room(), 1).deliver());
+    let heads = HashMap::from([(room(), 3)]);
+    cursors.plan(&heads);
+    let repairs = cursors.plan(&heads);
+    assert_eq!((repairs[0].after, repairs[0].through), (2, 3));
+    assert_eq!(repairs[0].identity().connection_id, resumed.connection_id);
+}
+
+#[test]
 fn cursors_of_departed_routes_are_removed() {
     let cursors = MucGroupchatCursors::default();
     cursors.register(identity(1), room(), 0);

@@ -149,23 +149,37 @@ fn recipient_stayed_away(
     now: DateTime<Utc>,
 ) -> bool {
     error.is::<RecipientWithoutSession>()
-        && now
-            .signed_duration_since(created_at.max(delivering_since))
-            .num_seconds()
-            >= tolerance_seconds
+        && seconds_waited(created_at, delivering_since, now) >= tolerance_seconds
 }
 
-/// How often a full queue to another server is tried. The last try comes about
-/// half a minute after the first.
-const FULL_QUEUE_ATTEMPTS: i32 = 5;
+/// How long a delivery has waited. The time before this server started does not
+/// count, because nobody could be reached then.
+fn seconds_waited(
+    created_at: DateTime<Utc>,
+    delivering_since: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> i64 {
+    now.signed_duration_since(created_at.max(delivering_since))
+        .num_seconds()
+}
+
+/// How long a delivery waits for room in the full queue to another server.
+const FULL_QUEUE_SECONDS: i64 = 30;
 
 /// Whether a failed delivery is given up because the recipient's server does
 /// not get it. What is queued for a server that is gone fills its own queue;
 /// waiting here as well, it would use up the share of the publisher.
-fn server_stays_out_of_reach(error: &anyhow::Error, attempt_count: i32) -> bool {
+fn server_stays_out_of_reach(
+    error: &anyhow::Error,
+    created_at: DateTime<Utc>,
+    delivering_since: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> bool {
     match error.downcast_ref::<RecipientServerRefused>() {
         Some(RecipientServerRefused::Always) => true,
-        Some(RecipientServerRefused::QueueFull) => attempt_count >= FULL_QUEUE_ATTEMPTS,
+        Some(RecipientServerRefused::QueueFull) => {
+            seconds_waited(created_at, delivering_since, now) >= FULL_QUEUE_SECONDS
+        }
         None => false,
     }
 }
@@ -259,7 +273,7 @@ impl<R: PubSubOutboxRepository, N: PubSubDeliveryRoutes> PubSubEventOutboxWorker
             self.delivering_since,
             self.session_tolerance_seconds,
             now,
-        ) || server_stays_out_of_reach(error, item.attempt_count)
+        ) || server_stays_out_of_reach(error, item.created_at, self.delivering_since, now)
         {
             tracing::debug!(
                 delivery_id = %item.delivery_id,
@@ -654,6 +668,7 @@ fn replay_event_children(candidate: &PresenceReplayCandidate) -> Result<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use northstar_federation_core::{FederationAdmissionOutcome, FederationAdmissionRejection};
     use northstar_pubsub_application::{ReplayDigestIntent, ReplayDigestOutcome};
     use northstar_pubsub_core::{
         DuePubSubDigest, FixedPubSubClock, PepOutboxAuthorizationOutcome, PresenceReplayPage,
@@ -977,23 +992,32 @@ mod tests {
         };
         let absent = || anyhow::Error::from(RecipientWithoutSession);
         let busy = || anyhow::anyhow!("no PubSub resource accepted the notification");
-        let refused = |refusal: RecipientServerRefused| anyhow::Error::from(refusal);
-        for (attempt_count, refusal, expected) in [
-            (1, RecipientServerRefused::Always, "acknowledged"),
-            (1, RecipientServerRefused::QueueFull, "retried"),
-            (4, RecipientServerRefused::QueueFull, "retried"),
-            (5, RecipientServerRefused::QueueFull, "acknowledged"),
-        ] {
-            let mut item = item(STARTED);
-            item.attempt_count = attempt_count;
-            context.retry(&item, &refused(refusal)).await.unwrap();
-            assert_eq!(
-                std::mem::take(&mut *seen.lock().unwrap()),
-                [expected],
-                "{attempt_count} {refusal}"
-            );
-        }
+        let handoff = |rejection| {
+            crate::notification_delivery::federated_handoff(FederationAdmissionOutcome::Rejected(
+                rejection,
+            ))
+            .unwrap_err()
+        };
+        let gone = || handoff(FederationAdmissionRejection::DomainQuotaExceeded);
         for (created, now, error, expected) in [
+            // A server that takes nothing at all, and one whose queue is full.
+            (
+                STARTED + 10,
+                STARTED + 10,
+                handoff(FederationAdmissionRejection::Invalid),
+                "acknowledged",
+            ),
+            (STARTED + 10, STARTED + 39, gone(), "retried"),
+            (STARTED + 10, STARTED + 40, gone(), "acknowledged"),
+            (STARTED - 600, STARTED + 29, gone(), "retried"),
+            (STARTED - 600, STARTED + 30, gone(), "acknowledged"),
+            // That the queues to all other servers are full is not its fault.
+            (
+                STARTED + 10,
+                STARTED + 3_000,
+                handoff(FederationAdmissionRejection::QuotaExceeded),
+                "retried",
+            ),
             // The recipient can still resume its stream for five minutes.
             (STARTED + 10, STARTED + 369, absent(), "retried"),
             (STARTED + 10, STARTED + 370, absent(), "acknowledged"),

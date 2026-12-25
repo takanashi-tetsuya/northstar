@@ -5,6 +5,7 @@ use northstar_message_application::messaging::{
 };
 use northstar_message_core::{DirectPostCommitMode, DirectSpoolEligibility};
 use northstar_stream::outbound::{DurableDelivery, OutboundItem};
+use northstar_stream::suspended_resource::ResourceQueue;
 use roxmltree::Document;
 
 #[test]
@@ -282,6 +283,157 @@ async fn federated_delivery_uses_the_hosts_event_source() {
         .find(|child| child.has_tag_name(("urn:xmpp:delay", "delay")))
         .unwrap();
     assert_eq!(delay.attribute("stamp"), Some("2001-01-01T00:00:00Z"));
+}
+
+/// What the other server is answered, and what the suspended stream was asked.
+async fn to_a_suspended_resource(
+    kind: &str,
+    to: &str,
+    remote_route: bool,
+    queue: &[ResourceQueue],
+) -> (Option<String>, Vec<ResourceQueue>) {
+    use crate::test_support::{Event, Host, State};
+
+    let mut state = State {
+        remote_route,
+        resource_queue: std::sync::Mutex::new(queue.iter().copied().collect()),
+        ..State::default()
+    };
+    if kind.contains("chatstates") {
+        // Another connected resource would get it instead.
+        state.sessions.clear();
+    }
+    let host = Host::new(state);
+    let raw = format!("<message from='room@remote.test/anna' to='{to}' {kind}/></message>");
+    let document = Document::parse(&raw).unwrap();
+    let answer = route_inbound_message(
+        &host,
+        document.root_element(),
+        &raw,
+        "room@remote.test/anna",
+        to,
+        "remote.test",
+        northstar_federation_core::InboundMessageOrigin::Peer,
+    )
+    .await
+    .unwrap();
+    let asked = host
+        .state
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Suspended(full_jid, stanza, answer) => {
+                assert_eq!(full_jid, to);
+                assert!(stanza.contains("from='room@remote.test/anna'"));
+                assert!(stanza.contains("urn:xmpp:sid:0"));
+                Some(answer)
+            }
+            _ => None,
+        })
+        .collect();
+    (answer, asked)
+}
+
+#[tokio::test]
+async fn a_suspended_stream_keeps_what_no_other_store_has() {
+    use ResourceQueue::{Absent, Full, Pending, Queued};
+
+    let away = "bob@example.test/away";
+    let room = "type='groupchat'><body>hello</body><x xmlns='urn:example'";
+    // The connection may be known to be gone, or end during the delivery.
+    for remote_route in [false, true] {
+        for kind in [
+            room,
+            "type='headline'><event xmlns='http://jabber.org/protocol/pubsub#event'",
+            "type='error'><error type='cancel'/><x xmlns='urn:example'",
+            "type='chat'><composing xmlns='http://jabber.org/protocol/chatstates'/><no-store xmlns='urn:xmpp:hints'",
+        ] {
+            assert_eq!(
+                to_a_suspended_resource(kind, away, remote_route, &[Pending, Queued]).await,
+                (None, vec![Pending, Queued]),
+                "{remote_route} {kind}"
+            );
+        }
+        // The room learns that the occupant is gone.
+        for gone in [Absent, Full] {
+            let (answer, asked) = to_a_suspended_resource(room, away, remote_route, &[gone]).await;
+            assert!(answer.unwrap().contains("type='error'"));
+            assert_eq!(asked, [gone]);
+        }
+        // A message for the person is in the offline queue, and a connected
+        // resource takes its messages itself.
+        for (kind, to) in [
+            ("type='chat'><body>hello</body><x xmlns='urn:example'", away),
+            (room, "bob@example.test/phone"),
+            // It is connected, and may not have the message.
+            (room, "bob@example.test/blocked"),
+        ] {
+            let asked = to_a_suspended_resource(kind, to, remote_route, &[Queued])
+                .await
+                .1;
+            assert_eq!(asked, [], "{remote_route} {kind}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_suspended_stream_learns_what_a_connected_resource_got() {
+    use crate::test_support::{Host, State, RECIPIENT, TARGET};
+    use northstar_stream::away_streams::{AwayStream, TestAwayStreams};
+    use uuid::Uuid;
+
+    let stream = |resource: &str, connection: u128, available, carbons| AwayStream {
+        account_id: RECIPIENT,
+        connection_id: Uuid::from_u128(connection),
+        full_jid: format!("{TARGET}/{resource}"),
+        suspended: true,
+        available,
+        carbons,
+        ..AwayStream::default()
+    };
+    let kept = async |kind: &str, resource: &str| {
+        let mut away = TestAwayStreams::new(vec![
+            stream("away", 31, true, false),
+            stream("copied", 32, true, true),
+            stream("refusing", 33, true, false),
+            stream("silent", 34, false, false),
+        ]);
+        away.refusing = Some(Uuid::from_u128(33));
+        let host = Host::new(State {
+            away,
+            ..State::default()
+        });
+        let (from, to) = ("alice@remote.test/phone", format!("{TARGET}{resource}"));
+        let raw = format!("<message from='{from}' to='{to}' {kind}</message>");
+        route_inbound_message(
+            &host,
+            Document::parse(&raw).unwrap().root_element(),
+            &raw,
+            from,
+            &to,
+            "remote.test",
+            northstar_federation_core::InboundMessageOrigin::Peer,
+        )
+        .await
+        .unwrap();
+        host.state
+            .away
+            .take_kept()
+            .into_iter()
+            .map(|(full_jid, _)| full_jid.replace(TARGET, ""))
+            .collect::<Vec<_>>()
+    };
+    let chat = "type='chat'><body>hello</body>";
+    // A headline is for every resource, a chat message for the one that took it.
+    let headline = "type='headline'><body>news</body>";
+    assert_eq!(kept(headline, "").await, ["/away", "/copied"]);
+    assert_eq!(kept(chat, "").await, [""; 0]);
+    // Another resource has taken what was addressed to this one.
+    assert_eq!(kept(chat, "/away").await, ["/away"]);
+    assert_eq!(kept(chat, "/refusing").await, [""; 0]);
+    // Its Carbon tells this one, but there is none of a receipt.
+    assert_eq!(kept(chat, "/copied").await, [""; 0]);
+    assert_eq!(kept(chat, "/phone").await, [""; 0]);
 }
 
 #[tokio::test]

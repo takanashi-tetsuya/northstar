@@ -149,7 +149,8 @@ pub(crate) fn relay_admission_error(
     rejection: FederationAdmissionRejection,
 ) -> String {
     let (kind, condition) = match rejection {
-        FederationAdmissionRejection::QuotaExceeded => ("wait", "resource-constraint"),
+        FederationAdmissionRejection::QuotaExceeded
+        | FederationAdmissionRejection::DomainQuotaExceeded => ("wait", "resource-constraint"),
         FederationAdmissionRejection::Invalid => ("modify", "bad-request"),
         FederationAdmissionRejection::Unavailable => ("wait", "remote-server-timeout"),
     };

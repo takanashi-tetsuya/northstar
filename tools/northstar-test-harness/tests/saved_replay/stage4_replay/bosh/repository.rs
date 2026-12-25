@@ -60,6 +60,9 @@ impl ReplayRepository for Repository {
     async fn release_unsent(&self, _: &ReplaySession, _: Uuid, _: &[Uuid]) -> Result<u64> {
         Err(self.unsupported())
     }
+    async fn release_leftovers(&self, _: &ReplayLeftovers) -> Result<u64> {
+        Err(self.unsupported())
+    }
     async fn finish(&self, _: &ReplaySession) -> Result<bool> {
         Err(self.unsupported())
     }

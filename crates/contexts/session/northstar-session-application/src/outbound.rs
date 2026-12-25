@@ -230,6 +230,14 @@ impl OutboundItem {
         self.queued_bytes = None;
     }
 
+    /// Whether a sender hears of the loss of this item and delivers it again.
+    pub fn is_recoverable(&self) -> bool {
+        self.durable_source.is_some()
+            || self.transport_receipt.is_some()
+            || self.transport_write_receipt.is_some()
+            || self.auth_publication.is_some()
+    }
+
     pub fn is_bosh_auth_control(&self) -> bool {
         self.bosh_auth_control
     }
@@ -323,6 +331,8 @@ pub struct OutboundSender {
     /// decision.  Every clone shares this latch so the owning transport is
     /// torn down before a later stanza can cross the delivery gap.
     backpressure_disconnect: CancellationToken,
+    /// Shared by every clone, like the transport.
+    replay: crate::replay::ReplayRecord,
 }
 
 impl std::fmt::Debug for OutboundSender {
@@ -351,7 +361,13 @@ impl OutboundSender {
                 backpressure_disconnect: backpressure_disconnect.clone(),
             }),
             backpressure_disconnect,
+            replay: Default::default(),
         }
+    }
+
+    /// What the offline replays on this transport hold in the database.
+    pub fn replay_record(&self) -> &crate::replay::ReplayRecord {
+        &self.replay
     }
 
     pub fn backpressure_disconnect(&self) -> CancellationToken {
@@ -370,8 +386,33 @@ impl OutboundSender {
         self.live.hold()
     }
 
+    /// Ends a stream that has a gap or falls behind. It cannot be resumed: its
+    /// client starts anew, and asks for what it may have missed.
     pub fn disconnect_backpressured_transport(&self) {
         self.backpressure_disconnect.cancel();
+    }
+
+    /// Queue a stanza that nobody has stored and nobody sends again, such as
+    /// one of a room. When the queue is full, the stream has a gap that its
+    /// client cannot see, so it ends.
+    pub fn try_send_unstored(
+        &self,
+        stanza: String,
+    ) -> Result<(), mpsc::error::TrySendError<String>> {
+        let sent = self.try_send(stanza);
+        if matches!(sent, Err(mpsc::error::TrySendError::Full(_))) {
+            self.disconnect_backpressured_transport();
+        }
+        sent
+    }
+
+    /// Whether the connection has ended or ends now.
+    pub fn is_closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+
+    pub fn is_backpressured(&self) -> bool {
+        self.backpressure_disconnect.is_cancelled()
     }
 
     pub fn try_send(&self, stanza: String) -> Result<(), mpsc::error::TrySendError<String>> {
@@ -674,6 +715,10 @@ impl OrderedOutboundSink<OutboundItem> for TokioOutboundSink {
 impl VolatilePolicySink for TokioOutboundSink {
     fn is_drained(&self) -> bool {
         self.queue.is_drained()
+    }
+
+    fn is_closed(&self) -> bool {
+        self.backpressure_disconnect.is_cancelled() || self.queue.is_closed()
     }
 
     fn enqueue_with_policy<'a>(

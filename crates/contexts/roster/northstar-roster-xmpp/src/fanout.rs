@@ -18,7 +18,9 @@ pub(crate) use pushes::{resynchronize_blocklist, run_blocklist_observer};
 pub const BLOCKING_PUSH_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Node-owned routes for committed block-list, privacy-list and blocking-presence changes.
-pub trait RosterFanoutRoutes: PolicyPushLocalRoutes {
+pub trait RosterFanoutRoutes:
+    PolicyPushLocalRoutes + northstar_stream::away_streams::AwayStreams
+{
     fn record_fanout_failure(&self);
     fn remote_blocklist_push(
         &self,
@@ -37,6 +39,7 @@ pub trait RosterFanoutRoutes: PolicyPushLocalRoutes {
 mod tests {
     use super::blocking_presence::tests::{change, contact};
     use super::*;
+    use northstar_stream::away_streams::{AwayStream, TestAwayStreams};
     use northstar_stream::local_routes::session::{test_online_session, OnlineSession};
     use northstar_xml_builder::rewrite::set_to;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,7 +62,10 @@ mod tests {
         sessions: Vec<(String, OnlineSession)>,
         failures: Arc<AtomicU64>,
         calls: Mutex<Vec<RemoteCall>>,
+        away: TestAwayStreams,
     }
+
+    northstar_stream::delegate_away_streams!(Routes, away);
 
     impl RosterFanoutRoutes for Routes {
         fn record_fanout_failure(&self) {
@@ -161,6 +167,48 @@ mod tests {
             assert_eq!(pushes.len(), 1);
             assert_to(&pushes[0], "alice@example.test");
             assert!(pushes[0].contains(payload));
+        });
+    }
+
+    #[test]
+    fn suspended_streams_get_the_pushes_they_asked_for() {
+        run(async {
+            let (session, _receiver) = session("laptop");
+            let stream = |resource: &str, connection_id, blocklist_requested, privacy_requested| {
+                AwayStream {
+                    account_id: Uuid::from_u128(1),
+                    connection_id,
+                    full_jid: format!("alice@example.test/{resource}"),
+                    suspended: true,
+                    blocklist_requested,
+                    privacy_requested,
+                    ..AwayStream::default()
+                }
+            };
+            let routes = Routes {
+                sessions: vec![("alice@example.test/laptop".into(), session.clone())],
+                away: TestAwayStreams::new(vec![
+                    stream("laptop", session.connection_id, true, true),
+                    stream("phone", Uuid::new_v4(), true, false),
+                    stream("tablet", Uuid::new_v4(), false, true),
+                ]),
+                ..Routes::default()
+            };
+            let actor = actor("laptop", session.connection_id);
+            push_blocklist_change(&routes, &TestJournal::unblock_all(), &actor).await;
+            let kept = routes.away.take_kept();
+            assert_eq!(kept.len(), 1);
+            assert_eq!(kept[0].0, "alice@example.test/phone");
+            assert_to(&kept[0].1, "alice@example.test/phone");
+            assert!(kept[0].1.contains("<unblock xmlns='urn:xmpp:blocking'/>"));
+            let base = "<iq type='set' id='p'><query xmlns='jabber:iq:privacy'><list name='work'/></query></iq>";
+            push_privacy_change(&routes, &actor, "work", base).await;
+            let tablet = "alice@example.test/tablet".to_owned();
+            assert_eq!(
+                routes.away.take_kept(),
+                [(tablet.clone(), set_to(base, &tablet))]
+            );
+            assert_eq!(routes.failures.load(Ordering::Relaxed), 0);
         });
     }
 

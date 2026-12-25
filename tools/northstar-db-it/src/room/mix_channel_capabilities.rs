@@ -1016,6 +1016,25 @@ async fn mix_participants_leave_invitations_to_the_owner() {
             "{inviter} {token}"
         );
     }
+    // The invitations of somebody who is banned are gone at the next one.
+    assert_eq!(
+        access_put(tx, channel, true, "gone0@remote.test", &owner)
+            .await
+            .as_deref(),
+        Some("stored")
+    );
+    assert_eq!(
+        issue(tx, channel, two, "guest@remote.test", 7).await,
+        Some(true)
+    );
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM mix_invitations WHERE channel_id=$1 AND inviter_jid='gone0@remote.test'",
+    )
+    .bind(channel)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
     transaction.rollback().await.unwrap();
     pool.close().await;
 }

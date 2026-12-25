@@ -652,7 +652,8 @@ impl<H: SessionHost> ProtocolSession<H> {
                 self.host.federation_outbox().admit(admission).await
             {
                 let condition = match rejection {
-                    FederationAdmissionRejection::QuotaExceeded => "resource-constraint",
+                    FederationAdmissionRejection::QuotaExceeded
+                    | FederationAdmissionRejection::DomainQuotaExceeded => "resource-constraint",
                     FederationAdmissionRejection::Invalid => "bad-request",
                     FederationAdmissionRejection::Unavailable => "remote-server-timeout",
                 };

@@ -209,6 +209,10 @@ impl MucHost for ServerNode {
         ServerNode::dispatch_push_notification(self, recipient_id).await
     }
 
+    fn offer_stored_message(&self, recipient_id: uuid::Uuid, to: &str) {
+        ServerNode::offer_stored_message(self, recipient_id, to);
+    }
+
     fn federated_muc_admit_mutation(&self) -> Result<()> {
         self.cluster.federated_muc_admit_mutation()
     }
@@ -415,6 +419,10 @@ impl MucHost for ServerNode {
         identity: LocalMucOccupantIdentity<'_>,
     ) -> Option<MucOccupant> {
         self.room.muc_occupants.local_muc_occupant_exact(identity)
+    }
+
+    fn local_muc_occupancy(&self, identity: LocalMucOccupantIdentity<'_>) -> Option<MucOccupant> {
+        self.room.muc_occupants.local_muc_occupancy(identity)
     }
 
     fn mix_muc_mirror_enabled(&self) -> bool {

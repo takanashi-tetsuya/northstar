@@ -2,7 +2,7 @@
 //! removal and SM teardown. The table's own operations are `LocalSessionTable`'s, in northstar-stream.
 
 use crate::node::*;
-use northstar_session_application::sm_teardown::SmTeardownService;
+use northstar_session_application::sm_teardown::{ReplacedResource, SmTeardownService};
 use northstar_workflows::sm_teardown_repository::PostgresSmTeardownRepository;
 
 /// [`ServerNode::privacy_allows_session`] for adapters that hold the
@@ -98,19 +98,31 @@ impl ServerNode {
 
     pub async fn revoke_sm_session_with_teardown(&self, id: uuid::Uuid) -> anyhow::Result<()> {
         self.sm_teardown_claims()
-            .revoke_exact(id, |snapshot| {
-                let runtime = self.sm_teardown_runtime();
-                async move {
-                    runtime
-                        .teardown_snapshot(
-                            &crate::node::adapters::sm_teardown_runtime::sm_teardown_snapshot(
-                                &snapshot,
-                            ),
-                        )
-                        .await
-                }
-            })
+            .revoke_exact(id, |snapshot| self.render_sm_teardown(snapshot))
             .await
+    }
+
+    pub async fn finish_replaced_sm_sessions(
+        &self,
+        replaced: ReplacedResource<'_>,
+    ) -> anyhow::Result<()> {
+        self.sm_teardown_claims()
+            .finish_replaced(replaced, |snapshot| self.render_sm_teardown(snapshot))
+            .await
+    }
+
+    fn render_sm_teardown(
+        &self,
+        snapshot: northstar_workflows::sm::SmTeardownSnapshot,
+    ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send {
+        let runtime = self.sm_teardown_runtime();
+        async move {
+            runtime
+                .teardown_snapshot(
+                    &crate::node::adapters::sm_teardown_runtime::sm_teardown_snapshot(&snapshot),
+                )
+                .await
+        }
     }
 
     pub(in crate::node) fn sm_teardown_claims(

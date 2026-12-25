@@ -88,13 +88,16 @@ pub enum TerminationReason {
     /// is unreachable or the capacity lease was lost). Only a process shutdown leaves the SM
     /// session resumable; a fence is a revocation and forbids resumption.
     Shutdown = 5,
+    /// The client resumes this session on another connection, before the server has noticed
+    /// that this one is dead. The session must stay resumable: the other connection waits for it.
+    Resumed = 6,
 }
 
 impl TerminationReason {
     /// The RFC 6120 stream error that tells the client why its stream ended.
     pub fn stream_condition(self) -> StreamErrorCondition {
         match self {
-            Self::Replaced => StreamErrorCondition::Conflict,
+            Self::Replaced | Self::Resumed => StreamErrorCondition::Conflict,
             Self::CredentialRevoked | Self::AccountRemoved => StreamErrorCondition::NotAuthorized,
             Self::PolicyRevoked => StreamErrorCondition::PolicyViolation,
             Self::Shutdown => StreamErrorCondition::SystemShutdown,
@@ -108,6 +111,7 @@ impl TerminationReason {
             3 => Some(Self::AccountRemoved),
             4 => Some(Self::PolicyRevoked),
             5 => Some(Self::Shutdown),
+            6 => Some(Self::Resumed),
             _ => None,
         }
     }
@@ -121,10 +125,16 @@ pub struct TerminationCause(Arc<AtomicU8>);
 
 impl TerminationCause {
     /// Records `reason` unless an earlier revocation already recorded one.
+    ///
+    /// [`TerminationReason::Resumed`] is no revocation, so a later one replaces it.
     pub fn record(&self, reason: TerminationReason) {
-        let _ = self
-            .0
-            .compare_exchange(0, reason as u8, Ordering::AcqRel, Ordering::Acquire);
+        let swap = |current| {
+            self.0
+                .compare_exchange(current, reason as u8, Ordering::AcqRel, Ordering::Acquire)
+        };
+        if swap(0) == Err(TerminationReason::Resumed as u8) {
+            let _ = swap(TerminationReason::Resumed as u8);
+        }
     }
 
     /// The recorded reason, or [`TerminationReason::PolicyRevoked`] when none was recorded.
@@ -177,6 +187,11 @@ impl SessionTerminationSignals {
         self.policy_revoke.is_cancelled()
     }
 
+    /// Whether the session was ended for good, and not for its own next connection.
+    pub fn forbids_resumption(&self) -> bool {
+        self.is_revoked() && self.cause.reason() != TerminationReason::Resumed
+    }
+
     pub fn is_backpressured(&self) -> bool {
         self.backpressure.is_cancelled()
     }
@@ -218,12 +233,25 @@ mod tests {
         cause.record(TerminationReason::Replaced);
         cause.record(TerminationReason::Shutdown);
         assert_eq!(signals.revocation_reason(), TerminationReason::Replaced);
+
+        let resumed = TerminationCause::default();
+        let revoked = CancellationToken::new();
+        let signals = SessionTerminationSignals::new(revoked.clone(), CancellationToken::new())
+            .with_cause(resumed.clone());
+        resumed.record(TerminationReason::Resumed);
+        assert!(!signals.forbids_resumption());
+        revoked.cancel();
+        assert!(signals.is_revoked() && !signals.forbids_resumption());
+        resumed.record(TerminationReason::CredentialRevoked);
+        resumed.record(TerminationReason::Resumed);
+        assert!(signals.forbids_resumption());
     }
 
     #[test]
     fn each_reason_names_its_stream_error() {
         for (reason, condition) in [
             (TerminationReason::Replaced, StreamErrorCondition::Conflict),
+            (TerminationReason::Resumed, StreamErrorCondition::Conflict),
             (
                 TerminationReason::CredentialRevoked,
                 StreamErrorCondition::NotAuthorized,

@@ -27,6 +27,7 @@ pub(super) async fn publish_join<S: MucSession>(
     let CommittedJoin {
         occupant,
         serializable,
+        operation_id,
         cluster_event_id,
         projection,
     } = committed;
@@ -57,6 +58,16 @@ pub(super) async fn publish_join<S: MucSession>(
         );
     }
     let publication = session.host().publish_local_muc_join_if_vacant(occupant);
+    // Only now: the commit made this occupant a recipient of every later
+    // message, and the wake reads the database first.
+    if let Err(error) = session
+        .host()
+        .wake_committed_muc_operation(*operation_id)
+        .await
+    {
+        tracing::warn!(?error, %room_jid, %operation_id,
+                "MUC join committed; signed wake failed and PostgreSQL polling will catch up");
+    }
     if publication != northstar_room_core::occupancy::LocalMucJoinPublication::Published
         && publication == northstar_room_core::occupancy::LocalMucJoinPublication::Occupied
     {

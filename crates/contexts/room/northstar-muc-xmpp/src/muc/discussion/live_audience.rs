@@ -29,7 +29,7 @@ pub(crate) fn live_recipients<S: MucHost>(
 ) -> Vec<Occupant<S>> {
     match audience {
         Some(audience) => exact_live_recipients(audience, host.muc_cluster_node_id(), |route| {
-            host.local_muc_occupant_exact(route.identity(room))
+            host.local_muc_occupancy(route.identity(room))
         }),
         None => host
             .muc_occupants_for(room)
@@ -88,7 +88,7 @@ pub(crate) fn refresh_live_recipient<S: MucHost>(
     if audience.is_none() {
         return Some(recipient.clone());
     }
-    host.local_muc_occupant_exact(LocalMucOccupantIdentity {
+    host.local_muc_occupancy(LocalMucOccupantIdentity {
         room_jid: &recipient.room_jid,
         nick: &recipient.nick,
         full_jid: &recipient.full_jid,

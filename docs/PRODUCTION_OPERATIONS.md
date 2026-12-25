@@ -543,7 +543,14 @@ this server creates itself are not counted.
 The senders in the first row have at most a quarter of the recipient's offline
 queue (`OFFLINE_MAX_MESSAGES_PER_ACCOUNT`, `OFFLINE_MAX_BYTES_PER_ACCOUNT`), so
 that they cannot keep out the messages of contacts and of the accounts of this
-server. Invitations from the rooms of this server have another quarter.
+server. Invitations from the rooms of this server have another quarter. A
+component whose domain is below `XMPP_DOMAIN`, such as `gateway.example.com`,
+can use the whole queue; one with another domain counts like another server,
+unless the user has it as a contact.
+
+A domain is counted by its full name. Somebody with several domains or
+subdomains gets the part of one domain several times, but not more than all
+strangers together.
 
 The limits are fixed. The counters live in the memory of each process, do not
 survive a restart, and each node of a cluster counts for itself.
@@ -2204,6 +2211,24 @@ that a new subscriber gets to the subscriber instead of the publisher, and
 limits the open invitations of MIX participants without a role. Reconcile exact
 grants right after it and upgrade every node together: an older node cannot
 queue a PubSub or PEP notification any more. What is above a limit stays.
+
+[Migration `0267`](../migrations/0267_stranger_share_corrections.sql) corrects
+two functions of `0266`: who counts as a stranger, and that the invitations of
+somebody who is banned from a MIX channel no longer use up its limit. Grants do
+not change, and nodes can be upgraded one by one.
+
+[Migration `0268`](../migrations/0268_replaced_and_suspended_streams.sql) lets the
+server end a stream as soon as its client has signed in again with the same
+resource. Before, the old stream kept its messages and rooms until
+`SM_RESUME_TIMEOUT_SECONDS` was over. It also adds a function that keeps what
+another server sends to a resource, such as the messages of its rooms, while
+the stream of that resource is suspended, and one that lists the streams of an
+account, so that a suspended resource gets what the connected ones get. A
+suspended stream ends when more waits for it than `SM_MAX_UNACKED_STANZAS` or
+`SM_MAX_UNACKED_BYTES` allow, and its client then signs in anew; before, the
+rest was dropped without a trace. A stranger on another server cannot cause
+that: what they send is refused once a quarter of these limits is used. Only `northstar_runtime` gets the two new functions, and nodes can be
+upgraded one by one.
 
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement

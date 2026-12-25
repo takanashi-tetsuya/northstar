@@ -197,6 +197,11 @@ fn refused_component_admissions_name_their_cause() {
             "resource-constraint",
         ),
         (
+            FederationAdmissionRejection::DomainQuotaExceeded,
+            "wait",
+            "resource-constraint",
+        ),
+        (
             FederationAdmissionRejection::Invalid,
             "modify",
             "bad-request",

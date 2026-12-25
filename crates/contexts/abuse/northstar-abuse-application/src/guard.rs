@@ -45,9 +45,9 @@ use northstar_abuse_policy::content_identity::{
     PersonalMessageContentKeyring, PersonalRetractionContentKeyring,
 };
 #[cfg(test)]
-use northstar_abuse_policy::message_admission::{is_abuse_state_busy, AbuseStateBusy};
+use northstar_abuse_policy::message_admission::AbuseStateBusy;
 use northstar_abuse_policy::message_admission::{
-    validate_message_admission_request, MessageAdmissionStart,
+    is_abuse_state_busy, validate_message_admission_request, MessageAdmissionStart,
 };
 
 const POW_INTENT_VERSION: u16 = northstar_abuse_policy::POW_INTENT_VERSION;
@@ -70,6 +70,13 @@ pub const OFFLINE_MESSAGE_ADMISSION_REPLAY_GRACE: Duration =
 /// Local waiters queue on these stripes before acquiring a PgPool connection.
 /// PostgreSQL try-locks below remain the cross-process authority.
 const ABUSE_STATE_GATE_SHARDS: usize = northstar_abuse_policy::ABUSE_STATE_GATE_SHARDS;
+/// How long a message waits before each further try for a busy actor state.
+const BUSY_STATE_WAITS: [Duration; 4] = [
+    Duration::from_millis(5),
+    Duration::from_millis(15),
+    Duration::from_millis(40),
+    Duration::from_millis(100),
+];
 
 #[derive(Debug)]
 pub struct ChallengeCapacityExceeded {
@@ -545,9 +552,27 @@ impl AbuseGuard {
                 })
                 .collect(),
         };
-        persistence
-            .begin_message_admission(self, request, &candidate_material, offline_dedupe, witness)
-            .await
+        // Another node, or a transaction whose connection is not back in the
+        // pool yet, holds a state for milliseconds. Nothing has been charged
+        // then, and a refused message looks lost to the person who wrote it.
+        let mut waits = BUSY_STATE_WAITS.into_iter();
+        loop {
+            let started = persistence
+                .begin_message_admission(
+                    self,
+                    request,
+                    &candidate_material,
+                    offline_dedupe.clone(),
+                    witness,
+                )
+                .await;
+            match (&started, waits.next()) {
+                (Err(error), Some(wait)) if is_abuse_state_busy(error) => {
+                    tokio::time::sleep(wait).await;
+                }
+                _ => return started,
+            }
+        }
     }
 
     #[cfg(test)]

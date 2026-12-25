@@ -1,4 +1,5 @@
-//! Expire locked rooms after the database commits their tombstones and outbox.
+//! Expire locked and abandoned rooms after the database commits their tombstones
+//! and outbox.
 
 use dashmap::DashMap;
 use northstar_federation_core::FederationRoute;
@@ -23,6 +24,10 @@ use std::{
 
 mod retirement;
 
+/// A temporary room ends when nobody has been in it for this long.
+const ABANDONED_ROOM_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const ABANDONED_ROOM_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
 pub(crate) use retirement::{remove_retired_muc_memberships, take_retired_occupants};
 
 pub struct LockedMucExpiryContext<E, R, C, F> {
@@ -45,14 +50,18 @@ where
     C: ClusterMucReceiptClaimRepository<Delivery = ClusterMucOutboxDelivery>,
     F: FederationRoute,
 {
-    async fn expire_once(&self, heartbeat: &WorkerHeartbeat) {
-        // The service returns exact effects only after the tombstone and terminal
-        // outbox transaction commits. Never clean local routes on a DB error.
-        let expired = match self.service.expire_locked_rooms(100).await {
+    /// The service returns exact effects only after the tombstone and terminal
+    /// outbox transaction commits. Never clean local routes on a DB error.
+    async fn settle(
+        &self,
+        expired: anyhow::Result<Vec<CommittedRoomRetirement>>,
+        heartbeat: &WorkerHeartbeat,
+    ) {
+        let expired = match expired {
             Ok(expired) => expired,
             Err(error) => {
                 heartbeat.error(&error);
-                tracing::error!(?error, "could not expire abandoned locked MUC rooms");
+                tracing::error!(?error, "could not expire locked or abandoned MUC rooms");
                 return;
             }
         };
@@ -126,12 +135,27 @@ where
 {
     let mut interval = tokio::time::interval(Duration::from_secs(5));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // Clients get an hour to come back to their rooms after a long outage.
+    let start = tokio::time::Instant::now() + ABANDONED_ROOM_INTERVAL;
+    let mut abandoned = tokio::time::interval_at(start, ABANDONED_ROOM_INTERVAL);
+    abandoned.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        interval.tick().await;
+        let locked = tokio::select! {
+            _ = interval.tick() => true,
+            _ = abandoned.tick() => false,
+        };
         let Some(context) = weak.upgrade() else {
             return Ok(());
         };
-        context.expire_once(&heartbeat).await;
+        let service = &context.service;
+        let expired = if locked {
+            service.expire_locked_rooms(100).await
+        } else {
+            service
+                .expire_abandoned_rooms(ABANDONED_ROOM_AGE, 100)
+                .await
+        };
+        context.settle(expired, &heartbeat).await;
     }
 }
 

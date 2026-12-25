@@ -186,8 +186,10 @@ fn sm_lease_poll_interval(live_lease_seconds: u64) -> Duration {
 
 async fn finish_protocol_session<T, P: StreamSession>(
     session: &mut P,
+    queue: &mut tokio::sync::mpsc::Receiver<northstar_stream::outbound::OutboundItem>,
     transport: std::thread::Result<T>,
 ) -> T {
+    session.keep_unsent(queue).await;
     let finalized = AssertUnwindSafe(session.finalize()).catch_unwind().await;
     match transport {
         Ok(value) => match finalized {

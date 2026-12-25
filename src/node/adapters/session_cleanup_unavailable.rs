@@ -1,5 +1,6 @@
 //! Root bindings for stream-owned unavailable presence delivery.
 
+use crate::node::adapters::suspended_streams::SuspendedStreams;
 use crate::node::FederationRouter;
 use crate::node::ServerNode;
 use anyhow::Result;
@@ -27,6 +28,7 @@ pub(crate) struct SessionCleanupUnavailableAdapters {
     presence: PresenceService<PostgresPresenceRepository>,
     federation: FederationRouter,
     domains: ExternalRouteDomainPolicy,
+    suspended: SuspendedStreams,
 }
 
 impl ServerNode {
@@ -40,11 +42,14 @@ impl ServerNode {
                 presence: self.roster.presence_service.clone(),
                 federation: self.federation.federation_outbox.clone(),
                 domains: self.config.external_route_domain_policy(),
+                suspended: self.suspended_streams(),
             },
             self.config.domain.clone(),
         )
     }
 }
+
+northstar_stream::delegate_away_streams!(SessionCleanupUnavailableAdapters, suspended);
 
 impl SessionCleanupUnavailablePorts for SessionCleanupUnavailableAdapters {
     async fn capture_remote_routes(&self, bare: &str) -> Result<Vec<TerminalRouteCandidate>> {

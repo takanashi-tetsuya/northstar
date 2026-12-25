@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod auth_publication;
+pub mod away_streams;
 pub mod capacity_maintenance;
 pub mod caps_effects;
 pub mod client_admission;
@@ -21,6 +22,7 @@ pub mod replay;
 pub mod resume;
 pub mod session;
 pub mod session_cleanup;
+pub mod suspended_resource;
 pub mod transport;
 pub mod transport_clock;
 pub mod transport_entropy;

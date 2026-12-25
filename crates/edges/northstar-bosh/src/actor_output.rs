@@ -313,7 +313,9 @@ impl<H: BoshHost> BoshActor<H> {
         &mut self,
         reason: northstar_stream::transport::TerminationReason,
     ) {
-        self.protocol.forbid_sm_resume();
+        if self.protocol.termination_signals().forbids_resumption() {
+            self.protocol.forbid_sm_resume();
+        }
         let response = crate::response_output::termination_response(reason, &self.content_type);
         self.answer_waiters(response);
     }

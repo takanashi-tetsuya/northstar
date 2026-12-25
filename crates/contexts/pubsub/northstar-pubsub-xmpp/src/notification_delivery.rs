@@ -3,6 +3,7 @@
 use anyhow::Result;
 use northstar_federation_core::{FederationAdmissionOutcome, FederationAdmissionRejection};
 use northstar_session_core::SessionShowState;
+use northstar_stream::away_streams::{open_connections, AwayQuery, AwayStreams, PrivacyStanzaKind};
 use northstar_stream::local_routes::{
     notification_admission::{
         NotificationAdmission, NotificationHandoff, NotificationRecipient, NotificationSource,
@@ -55,8 +56,12 @@ pub(super) fn federated_handoff(outcome: FederationAdmissionOutcome) -> Result<(
         FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::Invalid) => {
             Err(RecipientServerRefused::Always.into())
         }
-        FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::QuotaExceeded) => {
+        FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::DomainQuotaExceeded) => {
             Err(RecipientServerRefused::QueueFull.into())
+        }
+        // Not the fault of the recipient's server, so the attempts go on.
+        FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::QuotaExceeded) => {
+            anyhow::bail!("the durable outbox for other servers is full")
         }
         FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::Unavailable) => {
             anyhow::bail!("the durable outbox for other servers is not available")
@@ -65,7 +70,7 @@ pub(super) fn federated_handoff(outcome: FederationAdmissionOutcome) -> Result<(
 }
 
 /// Recipient policy, cluster routes and federation shared by PubSub and PEP delivery.
-pub trait PubSubNotificationPorts: NotificationAdmission {
+pub trait PubSubNotificationPorts: NotificationAdmission + AwayStreams {
     fn remote_nodes(&self, recipient: &str) -> impl Future<Output = Result<Vec<String>>> + Send;
     /// Hands one notification to another node's resources of `recipient`:
     /// for a bare JID only available resources with a non-negative priority,
@@ -246,8 +251,17 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
             // notification, not only the first that accepts it.
             let remote =
                 fan_out_to_remote_nodes(&self.ports, recipient, &message, None, None).await?;
+            let kept = offer_to_suspended(
+                &self.ports,
+                &targets,
+                &target,
+                NotificationSource::Service(service),
+                &message,
+                None,
+            )
+            .await?;
             if notification_requires_retry(
-                delivered || remote.accepted,
+                delivered || remote.accepted || kept,
                 suppressed || remote.suppressed,
                 retry || remote.retry,
             ) {
@@ -316,6 +330,60 @@ pub(super) async fn fan_out_to_remote_nodes<P: PubSubNotificationPorts>(
         );
     }
     Ok(outcome)
+}
+
+/// Leaves a notification in the queues of the suspended streams of its recipient. The client
+/// of such a stream does not ask what it missed, and nobody repeats a notification that
+/// another resource has got. `targets` are the connected resources.
+pub(super) async fn offer_to_suspended<P: PubSubNotificationPorts>(
+    ports: &P,
+    targets: &[(String, OnlineSession)],
+    recipient: &CanonicalJid,
+    source: NotificationSource<'_>,
+    message: &str,
+    expected_account: Option<Uuid>,
+) -> Result<bool> {
+    let address = recipient.to_string();
+    let bare_target = recipient.resourcepart().is_none();
+    let connections = open_connections(targets);
+    let streams = ports
+        .away_streams(AwayQuery {
+            accounts: &[&recipient.bare()],
+            known_connections: &connections,
+            ..AwayQuery::default()
+        })
+        .await;
+    let peer = match source {
+        NotificationSource::PepPublisher(peer) | NotificationSource::Service(peer) => peer,
+    };
+    let mut kept = false;
+    for stream in streams {
+        let addressed = if bare_target {
+            stream.takes_account_messages()
+        } else {
+            stream.full_jid == address
+        };
+        if !addressed || expected_account.is_some_and(|id| id != stream.account_id) {
+            continue;
+        }
+        let resource = NotificationRecipient {
+            account_id: stream.account_id,
+            auth_generation: stream.auth_generation,
+            connection_id: stream.connection_id,
+            full_jid: &stream.full_jid,
+            active_list: None,
+        };
+        if ports.authorize_notification(resource, source).await?
+            && ports
+                .away_stream_admits(&stream, peer, PrivacyStanzaKind::Message)
+                .await
+        {
+            kept |= ports
+                .hand_to_away_stream(stream.stanza(peer, message))
+                .await;
+        }
+    }
+    Ok(kept)
 }
 
 /// RFC 6121 8.5.2.1.1: a headline to a bare JID goes to every available

@@ -1,6 +1,7 @@
 //! Node-owned routes for roster-removal presence delivery.
 
 use crate::node::adapters::local_session::privacy_allows_session_in;
+use crate::node::adapters::suspended_streams::SuspendedStreams;
 use crate::node::{session_entries_for_in, OnlineSession, ServerNode};
 use anyhow::Result;
 use dashmap::DashMap;
@@ -18,6 +19,7 @@ pub(crate) struct RemovalPresenceRoutes {
     sessions: Arc<DashMap<String, OnlineSession>>,
     message: MessageService<PostgresMessageRepository>,
     cluster: ClusterManager,
+    suspended: SuspendedStreams,
 }
 
 impl ServerNode {
@@ -26,9 +28,12 @@ impl ServerNode {
             sessions: Arc::clone(self.session.live().sessions()),
             message: self.message.message_service.clone(),
             cluster: self.cluster.clone(),
+            suspended: self.suspended_streams(),
         }
     }
 }
+
+northstar_stream::delegate_away_streams!(RemovalPresenceRoutes, suspended);
 
 impl RosterRemovalPresenceRoutes for RemovalPresenceRoutes {
     fn removal_presence_sessions(&self, target_bare: &str) -> Vec<(String, OnlineSession)> {

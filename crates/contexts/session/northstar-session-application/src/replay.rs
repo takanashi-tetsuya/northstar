@@ -11,7 +11,11 @@ use uuid::Uuid;
 
 mod authority;
 pub mod pending_presence;
+mod record;
+mod waiting;
 pub use authority::*;
+pub use record::*;
+pub use waiting::*;
 
 pub const OWNER_LEASE_SECONDS: i64 = 90;
 
@@ -84,6 +88,10 @@ impl ReplaySession {
     }
     pub fn route(&self) -> &ReplayRoute {
         &self.route
+    }
+
+    pub fn owner_token(&self) -> Uuid {
+        self.lease.owner_token
     }
 
     pub fn recipient_id(&self) -> Uuid {
@@ -191,6 +199,13 @@ pub trait ReplayRepository: ReplayLeaseRepository {
         page_claim_token: Uuid,
         message_ids: &[Uuid],
     ) -> impl std::future::Future<Output = Result<u64>> + Send;
+    /// Give up what the replays of a closed connection still hold, the lease
+    /// last. Returns the number of messages. What somebody else has claimed
+    /// since stays theirs.
+    fn release_leftovers(
+        &self,
+        left: &ReplayLeftovers,
+    ) -> impl std::future::Future<Output = Result<u64>> + Send;
     fn finish(
         &self,
         session: &ReplaySession,
@@ -244,8 +259,19 @@ impl<R: ReplayLeaseRepository> ReplayService<R> {
     }
     pub async fn start(
         &self,
+        route: ReplayRoute,
+        explicit_cutoff: Option<DateTime<Utc>>,
+    ) -> Result<ReplayStartOutcome> {
+        self.start_recorded(route, explicit_cutoff, &ReplayRecord::default())
+            .await
+    }
+
+    /// Start, and note in `record` what the replay will hold.
+    pub async fn start_recorded(
+        &self,
         mut route: ReplayRoute,
         explicit_cutoff: Option<DateTime<Utc>>,
+        record: &ReplayRecord,
     ) -> Result<ReplayStartOutcome> {
         let username = self
             .repository
@@ -268,6 +294,11 @@ impl<R: ReplayLeaseRepository> ReplayService<R> {
             "offline replay resource must be between 1 and 1023 bytes"
         );
         let owner_token = Uuid::new_v4();
+        record.starting(HeldReplayLease {
+            recipient_id: route.recipient_id,
+            resource: owner_resource.to_owned(),
+            owner_token,
+        });
         Ok(
             match self
                 .repository
@@ -288,6 +319,7 @@ impl<R: ReplayLeaseRepository> ReplayService<R> {
                     })
                 }
                 OfflineReplayLeaseAcquire::BusyUntil(busy) => {
+                    record.finished(owner_token);
                     ReplayStartOutcome::BusyUntil(ReplayBusyUntil {
                         expires_at: busy.expires_at,
                         retry_after: busy.retry_after,
@@ -335,6 +367,10 @@ impl<R: ReplayRepository> ReplayService<R> {
         self.repository
             .release_unsent(session, page_claim_token, message_ids)
             .await
+    }
+
+    pub async fn release_leftovers(&self, left: &ReplayLeftovers) -> Result<u64> {
+        self.repository.release_leftovers(left).await
     }
 
     pub async fn finish(&self, session: &ReplaySession) -> Result<bool> {
@@ -576,6 +612,9 @@ mod tests {
         }
         async fn release_unsent(&self, _: &ReplaySession, _: Uuid, _: &[Uuid]) -> Result<u64> {
             unreachable!("unexpected replay release")
+        }
+        async fn release_leftovers(&self, _: &ReplayLeftovers) -> Result<u64> {
+            unreachable!("unexpected release after a connection")
         }
         async fn finish(&self, _: &ReplaySession) -> Result<bool> {
             unreachable!("unexpected replay finish")

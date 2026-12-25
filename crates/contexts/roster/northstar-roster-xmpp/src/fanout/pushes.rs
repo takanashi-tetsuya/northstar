@@ -6,6 +6,7 @@ use northstar_roster_application::blocklist_revisions::{
 };
 use northstar_roster_application::SystemRosterEvents;
 use northstar_roster_core::{RosterActor, RosterEventSource};
+use northstar_stream::away_streams::{open_connections, AwayQuery, AwayStream};
 use northstar_stream::local_routes::session::OnlineSession;
 use northstar_stream::local_routes::session_table::LocalSessionTable;
 use northstar_xml_builder::rewrite::set_to;
@@ -51,8 +52,8 @@ pub async fn push_blocklist_change(
     else {
         return;
     };
-    for (jid, sampled) in targets {
-        let target = policy_target(actor, jid, &sampled);
+    for (jid, sampled) in &targets {
+        let target = policy_target(actor, jid.clone(), sampled);
         table.with_exact_policy_session(&target, |current| {
             if current.blocklist_requested.load(Ordering::Acquire)
                 && !current.signal_blocklist_revision(change.revision)
@@ -85,6 +86,43 @@ pub async fn push_blocklist_change(
             tracing::warn!(?error, %owner, revision = change.revision, "blocklist fanout failed");
         }
     }
+    let Some(payload) = journal_payload(&change) else {
+        return;
+    };
+    push_to_suspended(
+        routes,
+        owner,
+        &open_connections(&targets),
+        |stream| stream.blocklist_requested,
+        |target| blocking_push_stanza(target, &payload, SystemRosterEvents.new_protocol_id()),
+    )
+    .await;
+}
+
+/// A client that resumes its stream does not ask for its lists again.
+async fn push_to_suspended(
+    routes: &impl RosterFanoutRoutes,
+    owner: &str,
+    connections: &[Uuid],
+    interested: impl Fn(&AwayStream) -> bool,
+    push: impl Fn(&str) -> String,
+) {
+    let streams = routes
+        .away_streams(AwayQuery {
+            accounts: &[owner],
+            known_connections: connections,
+            ..AwayQuery::default()
+        })
+        .await;
+    for stream in streams.iter().filter(|stream| interested(stream)) {
+        let push = push(&stream.full_jid);
+        if !routes
+            .hand_to_away_stream(stream.stanza(owner, &push))
+            .await
+        {
+            routes.record_fanout_failure();
+        }
+    }
 }
 
 pub async fn push_privacy_change(
@@ -96,8 +134,9 @@ pub async fn push_privacy_change(
     let account = actor.bare_jid();
     let table = routes.policy_sessions();
     let mut current_push = None;
-    for (jid, sampled) in table.session_entries_for(account) {
-        let target = policy_target(actor, jid, &sampled);
+    let sessions = table.session_entries_for(account);
+    for (jid, sampled) in &sessions {
+        let target = policy_target(actor, jid.clone(), sampled);
         table.with_exact_policy_session(&target, |current| {
             if !current.privacy_requested.load(Ordering::Acquire) {
                 return;
@@ -130,6 +169,14 @@ pub async fn push_privacy_change(
             tracing::warn!(?error, list = %name, "could not enumerate nodes for XEP-0016 push");
         }
     }
+    push_to_suspended(
+        routes,
+        account,
+        &open_connections(&sessions),
+        |stream| stream.privacy_requested,
+        |target| set_to(base, target),
+    )
+    .await;
     current_push.filter(|_| {
         table.with_exact_policy_session(actor, |current| {
             current.privacy_requested.load(Ordering::Acquire)

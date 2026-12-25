@@ -1,5 +1,6 @@
 //! Delivery of committed roster pushes and roster-removal presence.
 
+use crate::away_presence::offer_presence;
 use crate::roster::{roster_change_item_element, roster_push_xml};
 use anyhow::Result;
 use northstar_roster_application::privacy::PrivacyStanzaKind;
@@ -7,6 +8,7 @@ use northstar_roster_application::RosterPushDisposition;
 use northstar_roster_core::{
     ClusterPresenceAuthority, ExactPresenceRoute, RosterChange, RosterEventSource, RosterVersion,
 };
+use northstar_stream::away_streams::open_connections;
 use northstar_stream::local_routes::session::OnlineSession;
 use northstar_xml_builder::rewrite::set_to;
 use std::{
@@ -240,7 +242,7 @@ where
 }
 
 /// Node-owned routes for the presence that follows a roster removal.
-pub trait RosterRemovalPresenceRoutes: Send + Sync {
+pub trait RosterRemovalPresenceRoutes: northstar_stream::away_streams::AwayStreams {
     fn removal_presence_sessions(&self, target_bare: &str) -> Vec<(String, OnlineSession)>;
     fn removal_presence_privacy_allows(
         &self,
@@ -279,7 +281,8 @@ pub async fn deliver_roster_removal_presence(
         // XEP-0016 list.
         return;
     };
-    for (target_full, session) in routes.removal_presence_sessions(target_bare) {
+    let sessions = routes.removal_presence_sessions(target_bare);
+    for (target_full, session) in &sessions {
         // RFC 6121 section 2.2 distinguishes an "available resource" from
         // an "interested resource".  Subscription-related presence is sent
         // to every available resource; only the roster push which follows it
@@ -289,14 +292,14 @@ pub async fn deliver_roster_removal_presence(
             && session.available.load(Ordering::Acquire)
             && routes
                 .removal_presence_privacy_allows(
-                    &session,
+                    session,
                     &owner_bare,
                     PrivacyStanzaKind::PresenceIn,
                 )
                 .await
                 .unwrap_or(false)
         {
-            let _ = session.sender.try_send(set_to(stanza, &target_full));
+            let _ = session.sender.try_send(set_to(stanza, target_full));
         }
     }
     routes
@@ -311,6 +314,8 @@ pub async fn deliver_roster_removal_presence(
             },
         )
         .await;
+    let connections = open_connections(&sessions);
+    offer_presence(routes, target_bare, &connections, &owner_bare, stanza).await;
 }
 
 #[cfg(test)]
@@ -455,6 +460,8 @@ mod tests {
         sessions: Vec<(String, OnlineSession)>,
         privacy_calls: Mutex<Vec<(String, String, PrivacyStanzaKind)>>,
     }
+
+    impl northstar_stream::away_streams::AwayStreams for RemovalRoutes {}
 
     impl RosterRemovalPresenceRoutes for RemovalRoutes {
         fn removal_presence_sessions(&self, target_bare: &str) -> Vec<(String, OnlineSession)> {

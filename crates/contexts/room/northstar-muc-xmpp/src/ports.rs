@@ -194,6 +194,9 @@ pub trait MucHost:
         &self,
         recipient_id: uuid::Uuid,
     ) -> impl Future<Output = Result<()>> + Send;
+    /// An invitation or a decline for `to` was committed to the offline queue of a local account.
+    /// Offers it to a resource that has become available since the sender looked for one.
+    fn offer_stored_message(&self, recipient_id: uuid::Uuid, to: &str);
     fn federated_muc_admit_mutation(&self) -> Result<()>;
     /// The peer-domain credential of the S2S or component connection a
     /// federated request arrived on (migration 0248), presented for the
@@ -290,6 +293,10 @@ pub trait MucHost:
         &self,
         identity: LocalMucOccupantIdentity<'_>,
     ) -> Option<Occupant<Self>>;
+    /// The occupant that a room event names, also when its stream has been
+    /// resumed on another connection meanwhile.
+    fn local_muc_occupancy(&self, identity: LocalMucOccupantIdentity<'_>)
+        -> Option<Occupant<Self>>;
     fn mix_muc_mirror_enabled(&self) -> bool;
     fn move_local_muc_nickname_exact(
         &self,

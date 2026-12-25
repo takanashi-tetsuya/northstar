@@ -5,6 +5,7 @@ use northstar_roster_application::{
     CommunicationDecision, CommunicationPolicyQuery, CommunicationPolicyReader,
 };
 use northstar_roster_postgres::privacy::PostgresPrivacyRepository;
+use northstar_stream::away_streams::{AwayQuery, AwayStreams, PrivacyStanzaKind};
 use northstar_stream::protocol::iq_visibility::{IqVisibilityHost, LocalIqAdmission};
 use northstar_xmpp_types::jid::CanonicalJid;
 
@@ -55,6 +56,26 @@ impl IqVisibilityHost for ServerNode {
             .await?
             .into_iter()
             .next())
+    }
+
+    async fn keep_iq_answer(&self, full_jid: &str, from: &str, stanza: &str) {
+        let Ok(full_jid) = northstar_xmpp_types::jid::canonical_session_key(full_jid) else {
+            return;
+        };
+        let streams = self
+            .away_streams(AwayQuery {
+                accounts: &[&full_jid],
+                ..AwayQuery::default()
+            })
+            .await;
+        for stream in streams.iter().filter(|stream| stream.full_jid == full_jid) {
+            if self
+                .away_stream_admits(stream, from, PrivacyStanzaKind::Iq)
+                .await
+            {
+                self.hand_to_away_stream(stream.stanza(from, stanza)).await;
+            }
+        }
     }
 
     async fn remote_iq_handoff(

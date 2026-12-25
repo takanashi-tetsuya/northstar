@@ -66,11 +66,16 @@ pub(super) async fn run_muc_outbox_delivery<A: ClusterAdapters>(
                             let _database_turn = context.database_turn().await;
                             context.settlement.acknowledge(&delivery).await?
                         };
-                        anyhow::ensure!(
-                            acknowledged == AckOutcome::Acknowledged,
-                            "cluster MUC outbox ACK lost its exact claim lease"
-                        );
-                        context.record_delivery();
+                        match acknowledged {
+                            AckOutcome::Acknowledged => context.record_delivery(),
+                            // The recipient has resumed its stream meanwhile,
+                            // or the lease has run out. The next claim finds
+                            // the event and what is left of it to deliver.
+                            AckOutcome::LostClaim => tracing::debug!(
+                                delivery_id=%delivery.delivery_id,
+                                "cluster MUC outbox ACK lost its exact claim lease"
+                            ),
+                        }
                     }
                     Err(error) if error.is::<LostItemClaim>() => {}
                     Err(error) => {

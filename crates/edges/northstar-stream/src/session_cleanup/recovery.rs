@@ -389,13 +389,19 @@ async fn run_sm_suspension_recovery<R: SmSuspensionRepository, C: SmSuspensionCl
                     job.work = SuspensionRecoveryWork::Promote;
                     match tokio::time::timeout(
                         CLEANUP_STEP_BUDGET,
-                        context.mark_suspended_muc_durable(job.endpoints.clone()),
+                        context
+                            .mark_suspended_muc_durable(job.connection_id, job.endpoints.clone()),
                     )
                     .await
                     {
                         Ok(true) => {
                             context
-                                .retain_suspended_sm_capacity(&job.endpoints, job.capacity.clone());
+                                .retain_suspended_sm_capacity(
+                                    job.connection_id,
+                                    &job.endpoints,
+                                    job.capacity.clone(),
+                                )
+                                .await;
                             job.complete();
                             heartbeat.ok();
                         }
@@ -411,12 +417,16 @@ async fn run_sm_suspension_recovery<R: SmSuspensionRepository, C: SmSuspensionCl
                     // winner may already be using the same session-global Arc,
                     // so never remove it here; sealing lets that winner's
                     // Waiting->Resuming transition reconcile it exactly.
-                    context.seal_suspended_muc_endpoints(&job.endpoints).await;
+                    context
+                        .seal_suspended_muc_endpoints(job.connection_id, &job.endpoints)
+                        .await;
                     job.complete();
                     heartbeat.ok();
                 }
                 Err(error) => {
-                    context.seal_suspended_muc_endpoints(&job.endpoints).await;
+                    context
+                        .seal_suspended_muc_endpoints(job.connection_id, &job.endpoints)
+                        .await;
                     heartbeat.error(&error);
                     job.retry_later();
                     break;
@@ -452,7 +462,7 @@ pub fn start_sm_suspension_recovery<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use northstar_session_application::AccountAddress;
 
@@ -480,7 +490,7 @@ mod tests {
             .unwrap()
     }
 
-    fn snapshot() -> northstar_session_application::sm::SmSessionSnapshot {
+    pub(crate) fn snapshot() -> northstar_session_application::sm::SmSessionSnapshot {
         northstar_session_application::sm::SmSessionSnapshot {
             inbound_h: 0,
             outbound_h: 1,

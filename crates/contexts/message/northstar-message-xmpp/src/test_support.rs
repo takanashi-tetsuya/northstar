@@ -47,14 +47,19 @@ use northstar_message_core::{
 use northstar_room_core::{
     ClusterMucAffiliationSubject, ClusterMucInviteAuthority, DurableMucInviteOutcome,
 };
+use northstar_stream::away_streams::TestAwayStreams;
 use northstar_stream::local_routes::session::{test_online_session, OnlineSession};
 use northstar_stream::outbound::{DurableDelivery, OutboundItem, RouteEnqueue, RouteSendError};
+use northstar_stream::suspended_resource::{
+    ResourceQueue, ResourceStanza, SuspendedResourceHost, VainWaits,
+};
 use northstar_stream::transport::Action;
 use northstar_telemetry::metrics::DurationHistogram;
 use northstar_time::{DateTime, Utc};
 use northstar_xep_0016::PrivacyStanzaKind;
 use northstar_xmpp_types::jid::CanonicalJid;
 use roxmltree::Node;
+use std::collections::VecDeque;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr};
 use std::pin::Pin;
@@ -124,6 +129,7 @@ pub(crate) enum Event {
     Rearm(DurableDelivery),
     Carbon(String, Option<String>, String),
     SentCarbon(String, String, String),
+    Offered(Uuid, String),
     Push(Uuid),
     Routed,
     PostAcceptFailed,
@@ -133,6 +139,7 @@ pub(crate) enum Event {
     Retraction(Vec<Uuid>),
     WakeOutbox,
     Refused,
+    Suspended(String, String, ResourceQueue),
 }
 
 pub(crate) struct State {
@@ -155,6 +162,12 @@ pub(crate) struct State {
     pub fallback_error: bool,
     /// The bare address with which the recipient shares presence.
     pub contact: Option<&'static str>,
+    /// Whether another node may have a connected resource.
+    pub remote_route: bool,
+    /// What the suspended stream of a resource answers, one after the other.
+    pub resource_queue: Mutex<VecDeque<ResourceQueue>>,
+    /// The suspended streams while another resource is connected.
+    pub away: TestAwayStreams,
 }
 
 impl State {
@@ -519,6 +532,7 @@ pub(crate) struct Host {
     retractions: RetractionService<Repository>,
     message_events: TestMessageEvents,
     allowance: FederatedMessageAllowance,
+    vain_waits: VainWaits,
     histogram: DurationHistogram,
     pub counters: [AtomicU64; 9],
 }
@@ -540,6 +554,7 @@ impl Host {
             message_events: TestMessageEvents::default(),
             state,
             allowance: FederatedMessageAllowance::default(),
+            vain_waits: VainWaits::default(),
             histogram: DurationHistogram::default(),
             counters: std::array::from_fn(|_| AtomicU64::new(0)),
         }
@@ -577,6 +592,9 @@ impl Default for State {
             deny_connection: Some(Uuid::from_u128(23)),
             fallback_error: false,
             contact: None,
+            remote_route: true,
+            resource_queue: Mutex::default(),
+            away: TestAwayStreams::default(),
         }
     }
 }
@@ -644,6 +662,9 @@ impl MessageHost for Host {
         self.state.record(Event::Push(recipient));
         Ok(())
     }
+    fn offer_stored_message(&self, recipient: Uuid, to: &str) {
+        self.state.record(Event::Offered(recipient, to.to_owned()));
+    }
     fn direct_muc_invite_cluster_authority(
         &self,
         _: Uuid,
@@ -699,7 +720,8 @@ impl OnlineRoutePort for Host {
         _: &str,
         _: Option<DurableDelivery>,
     ) -> OnlineRouteResult {
-        panic!("unexpected generic primary")
+        assert!(self.state.sessions.is_empty(), "unexpected generic primary");
+        OnlineRouteResult::default()
     }
 }
 
@@ -805,6 +827,37 @@ impl CarbonDeliveryPort for Host {
     }
 }
 
+impl SuspendedResourceHost for Host {
+    fn vain_waits(&self) -> &VainWaits {
+        &self.vain_waits
+    }
+
+    fn end_incomplete_stream(&self, _: &str, _: &str) {}
+
+    async fn queue_for_resource(&self, stanza: ResourceStanza<'_>) -> Result<ResourceQueue> {
+        assert_eq!(stanza.account_id, RECIPIENT);
+        assert!(!stanza.screened);
+        let ResourceStanza {
+            full_jid,
+            room,
+            stanza,
+            ..
+        } = stanza;
+        assert_eq!(room.is_some(), stanza.contains("type='groupchat'"));
+        assert!(room.is_none_or(|room| room == "room@remote.test"));
+        let answer = self.state.resource_queue.lock().unwrap().pop_front();
+        let answer = answer.unwrap_or(ResourceQueue::Absent);
+        self.state.record(Event::Suspended(
+            full_jid.to_owned(),
+            stanza.to_owned(),
+            answer,
+        ));
+        Ok(answer)
+    }
+}
+
+northstar_stream::delegate_away_streams!(Host, state.away);
+
 impl FederatedMessageHost for Host {
     fn session_entries_for(&self, jid: &str) -> Vec<(String, OnlineSession)> {
         self.state
@@ -815,7 +868,7 @@ impl FederatedMessageHost for Host {
             .collect()
     }
     async fn s2s_remote_recipient_route_exists(&self, _: &str) -> bool {
-        true
+        self.state.remote_route
     }
     async fn handle_push_disable(&self, _: Node<'_, '_>, _: &str, _: &str) -> Result<bool> {
         Ok(false)

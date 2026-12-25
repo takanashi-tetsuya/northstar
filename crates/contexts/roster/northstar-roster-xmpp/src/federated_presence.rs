@@ -3,6 +3,7 @@
 use anyhow::Result;
 use northstar_federation_core::wire::s2s_stanza_error;
 use northstar_stream::protocol::caps::{observe_federated_caps, FederatedCapsObservationResult};
+use northstar_stream::suspended_resource::SuspendedResourceHost;
 use northstar_xml_builder::stanza::{StanzaErrorCondition, StanzaErrorType};
 use northstar_xmpp_types::jid::{canonical_session_key, prepare_domainpart, CanonicalJid};
 use roxmltree::Node;
@@ -20,13 +21,13 @@ mod render;
 mod replay;
 mod transition;
 
-use self::ordinary::dispatch_ordinary_presence;
+use self::ordinary::{dispatch_ordinary_presence, is_room_presence};
 use self::probe::route_inbound_presence_probe;
 use self::render::canonical_subscription_stanza;
 pub use self::replay::send_presence_to_peer;
 use self::transition::transition_inbound_subscription;
 
-pub async fn route_inbound_presence<H: FederatedPresenceHost + FederatedPresenceOwnerHost>(
+pub async fn route_inbound_presence<H>(
     state: &H,
     root: Node<'_, '_>,
     raw: &str,
@@ -34,7 +35,10 @@ pub async fn route_inbound_presence<H: FederatedPresenceHost + FederatedPresence
     to: &str,
     connection_id: Uuid,
     verified_peer: &str,
-) -> Result<Option<String>> {
+) -> Result<Option<String>>
+where
+    H: FederatedPresenceHost + FederatedPresenceOwnerHost + SuspendedResourceHost,
+{
     let Ok(to_jid) = CanonicalJid::parse(to) else {
         return Ok(Some(s2s_stanza_error(
             root,
@@ -134,7 +138,8 @@ pub async fn route_inbound_presence<H: FederatedPresenceHost + FederatedPresence
         }
         return Ok(None);
     }
-    dispatch_ordinary_presence(state, &recipient, handoff).await?;
+    let from_room = is_room_presence(root, to_jid.resourcepart());
+    dispatch_ordinary_presence(state, &recipient, handoff, from_room).await?;
     Ok(None)
 }
 

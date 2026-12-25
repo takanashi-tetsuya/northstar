@@ -1,14 +1,16 @@
 //! Captured unavailable delivery after a local route has been fenced.
 
+use crate::away_streams::{AwayQuery, AwayStreams};
 use crate::local_routes::session::OnlineSession;
 use crate::local_routes::session_table::LocalSessionTable;
+use crate::suspended_resource::ResourceStanza;
 use anyhow::Result;
 use dashmap::DashMap;
 use northstar_message_application::messaging::ExactMessageRoute;
 pub use northstar_session_application::sm_teardown_presence::{DirectedGrant, TerminalRoute};
 use northstar_session_application::sm_teardown_presence::{
     ExactPresenceAcceptance, SmTeardownPresenceRepository, SmTeardownPresenceService,
-    TerminalPresenceAudience, TerminalPresenceRepository, TerminalPresenceRequest,
+    TerminalOwner, TerminalPresenceAudience, TerminalPresenceRepository, TerminalPresenceRequest,
     TerminalPresenceTarget, TerminalRouteCandidate,
 };
 use northstar_xmpp_types::jid_text::bare_jid;
@@ -19,7 +21,7 @@ mod retry;
 use local_candidates::{local_candidates, AvailableAudience};
 
 /// Cluster and federation delivery bound by the composition root.
-pub trait SessionCleanupUnavailablePorts: Send + Sync {
+pub trait SessionCleanupUnavailablePorts: AwayStreams {
     fn capture_remote_routes(
         &self,
         bare: &str,
@@ -140,6 +142,12 @@ where
                 }
             }
         }
+        self.add_suspended(
+            &mut routes,
+            peers.as_ref().map(|(peers, _)| peers),
+            &request,
+        )
+        .await;
         routes.sort_by(|left, right| {
             (
                 &left.route.full_jid,
@@ -159,6 +167,70 @@ where
         self.policy
             .capture_terminal_presence(&request, &routes)
             .await
+    }
+
+    /// A client that resumes its stream does not ask who is still there.
+    async fn add_suspended(
+        &self,
+        routes: &mut Vec<TerminalRouteCandidate>,
+        subscribers: Option<&Vec<String>>,
+        request: &TerminalPresenceRequest<'_>,
+    ) {
+        let granted: Vec<_> = request
+            .directed
+            .iter()
+            .filter_map(|entry| DirectedGrant::decode(entry).ok().flatten())
+            .collect();
+        let mut accounts: Vec<_> = subscribers
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .filter(|peer| {
+                peer.rsplit_once('@').map(|(_, domain)| domain) == Some(&self.local_domain)
+            })
+            .chain(granted.iter().map(|grant| bare_jid(&grant.route.full_jid)))
+            .collect();
+        accounts.sort_unstable();
+        accounts.dedup();
+        if accounts.is_empty() {
+            return;
+        }
+        let ending = match request.owner {
+            TerminalOwner::Live { connection_id, .. } => Some(connection_id),
+            TerminalOwner::Suspended { .. } => None,
+        };
+        let connections: Vec<_> = routes
+            .iter()
+            .map(|candidate| candidate.route.connection_id)
+            .chain(ending)
+            .collect();
+        let streams = self
+            .ports
+            .away_streams(AwayQuery {
+                accounts: &accounts,
+                known_connections: &connections,
+                unsettled: true,
+                ..AwayQuery::default()
+            })
+            .await;
+        routes.extend(streams.into_iter().map(|stream| TerminalRouteCandidate {
+            route: TerminalRoute {
+                full_jid: stream.full_jid,
+                account_id: stream.account_id,
+                auth_generation: stream.auth_generation.into(),
+                connection_id: stream.connection_id,
+                node_id: None,
+            },
+            expects_active: false,
+            available: stream.available,
+        }));
+    }
+
+    /// Whether the resource has a connection on this node.
+    pub(super) fn is_connected(&self, full_jid: &str) -> bool {
+        self.recipients
+            .get(full_jid)
+            .is_some_and(|session| !session.sender.is_closed())
     }
 
     pub async fn publish(&self, audience: TerminalPresenceAudience) -> Result<()> {
@@ -214,17 +286,33 @@ where
                 let table = LocalSessionTable::new(Arc::clone(&self.recipients));
                 let delivery = northstar_xml_builder::rewrite::set_to(stanza, &route.full_jid);
                 let accepted = table.with_exact_message_route(&exact, |current| {
-                    match current.sender.try_send(delivery) {
-                        Ok(()) => ExactPresenceAcceptance::Accepted,
+                    match current.sender.try_send(delivery.clone()) {
+                        Ok(()) => Some(ExactPresenceAcceptance::Accepted),
                         Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                            ExactPresenceAcceptance::Retry
+                            Some(ExactPresenceAcceptance::Retry)
                         }
-                        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
-                            ExactPresenceAcceptance::Gone
-                        }
+                        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => None,
                     }
                 });
-                Ok(accepted.unwrap_or(ExactPresenceAcceptance::Gone))
+                if let Some(accepted) = accepted.flatten() {
+                    return Ok(accepted);
+                }
+                let kept = self
+                    .ports
+                    .hand_to_away_stream(ResourceStanza {
+                        account_id: route.account_id,
+                        full_jid: &route.full_jid,
+                        sender: &source.full_jid,
+                        room: None,
+                        stanza: &delivery,
+                        screened: true,
+                    })
+                    .await;
+                Ok(if kept {
+                    ExactPresenceAcceptance::Accepted
+                } else {
+                    ExactPresenceAcceptance::Gone
+                })
             }
             TerminalPresenceTarget::External(peer) => {
                 let peer = northstar_xmpp_types::jid::CanonicalJid::parse(peer)?;

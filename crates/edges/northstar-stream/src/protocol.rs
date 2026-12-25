@@ -114,6 +114,7 @@ pub struct PresenceSubstate {
     resumed_caps_presence: Option<String>,
     /// Cancels replay work from an older available/unavailable transition.
     pub availability_generation: Arc<AtomicU64>,
+    pub available_since: crate::local_routes::session::AvailableSince,
     pub route_presence_seq: u64,
     /// Process-ordered epoch of the last committed broadcast presence.
     pub broadcast_presence_epoch: Option<u64>,
@@ -139,6 +140,8 @@ pub struct ProtocolSession<H: SessionHost> {
     host: Arc<H>,
     sm_runtime_policy: SmRuntimePolicy,
     pub outbound: crate::outbound::OutboundSender,
+    /// What the transport had not read from its queue when it ended.
+    unsent: Vec<crate::outbound::OutboundItem>,
     /// Authoritative transport-security decision. Native TLS and trusted
     /// HTTPS-proxied WebSocket/BOSH transports set this flag; framing type is
     /// never used as an authentication bypass.
@@ -181,9 +184,6 @@ pub struct ProtocolSession<H: SessionHost> {
     pub last_presence: Arc<std::sync::RwLock<Option<String>>>,
     pub joined_rooms: Arc<dashmap::DashMap<String, northstar_session_core::JoinedMucMembership>>,
     csi: csi::CsiSubstate,
-    /// Bind 2 clients catch up through MAM metadata and must never receive the
-    /// legacy offline queue again on their initial presence.
-    pub bind2_mam_catchup: bool,
     pub sm: SmSubstate,
     pub(crate) sasl_state: Option<Box<dyn northstar_auth_core::SaslMechanism>>,
     /// Exact account incarnation which supplied the verifier for the current
@@ -621,11 +621,15 @@ fn claim_session_cleanup(lifecycle: &AtomicU8) -> SessionCleanupOwnership {
 
 fn begin_owned_session_cleanup(
     disconnect: &tokio_util::sync::CancellationToken,
+    termination: &crate::transport::TerminationCause,
     resume_allowed: bool,
 ) -> bool {
     // Cleanup also cancels this token. Preserve whether the connection had
-    // already been revoked; ordinary transport loss must remain resumable.
-    let may_resume = resume_allowed && !disconnect.is_cancelled();
+    // already been revoked; ordinary transport loss must remain resumable,
+    // and so must a stream that its client resumes on another connection.
+    let may_resume = resume_allowed
+        && (!disconnect.is_cancelled()
+            || termination.reason() == crate::transport::TerminationReason::Resumed);
     disconnect.cancel();
     may_resume
 }
@@ -713,7 +717,11 @@ impl<H: SessionHost> ProtocolSession<H> {
 
         // The old SM owner took the other branch above. This branch must
         // sample external revocation before it cancels its own workers.
-        let resume_allowed = begin_owned_session_cleanup(&self.disconnect, self.sm.resume_allowed);
+        let resume_allowed = begin_owned_session_cleanup(
+            &self.disconnect,
+            &self.termination,
+            self.sm.resume_allowed,
+        );
         let active_privacy_list = self
             .privacy_active
             .read()
@@ -724,7 +732,6 @@ impl<H: SessionHost> ProtocolSession<H> {
             .iter()
             .map(|target| target.key().clone())
             .collect::<Vec<_>>();
-        self.directed_presence.clear();
 
         let sm_session_id = self.sm.db_id.take();
         let resumable = self.sm.enabled
@@ -732,9 +739,9 @@ impl<H: SessionHost> ProtocolSession<H> {
             && self.registered_key.is_some()
             && sm_session_id.is_some()
             && account.is_some()
-            && self.sm.capacity.is_some();
+            && self.sm.capacity.is_some()
+            && self.flush_unsent_into_sm();
         let sm = if resumable {
-            self.flush_csi_deferred_into_sm();
             let snapshot = self.take_sm_snapshot();
             crate::session_cleanup::SessionSmCleanup::Suspend {
                 session_id: sm_session_id.expect("resumable session has an SM id"),
@@ -751,6 +758,9 @@ impl<H: SessionHost> ProtocolSession<H> {
         } else {
             crate::session_cleanup::SessionSmCleanup::None
         };
+        // The snapshot holds it: the resumed stream still has to tell the
+        // rooms on other servers when it ends.
+        self.directed_presence.clear();
         self.sm.resume_allowed = false;
         if !resumable {
             self.sm.capacity = None;

@@ -9,6 +9,8 @@ use northstar_pubsub_application::PubSubService;
 use northstar_pubsub_core::telemetry::PepTelemetry;
 use northstar_pubsub_core::{PepQuotas, PubSubBareJid};
 use northstar_pubsub_xmpp::PubSubSessionHost;
+use northstar_stream::away_streams::{AwayQuery, AwayStreams};
+use northstar_stream::protocol::caps::presence_wants_pep_node;
 
 impl PubSubSessionHost for ServerNode {
     fn pep_account_quotas(&self) -> PepQuotas {
@@ -108,5 +110,25 @@ impl northstar_pubsub_xmpp::pep::PepAudienceRouting for ServerNode {
 
     fn pep_interested_resources(&self, bare_jid: &str, node: &str) -> Vec<String> {
         northstar_stream::protocol::caps::interested_resources_for_bare(self, bare_jid, node)
+    }
+
+    async fn pep_suspended_resources_wanting(&self, bare_jid: &str, node: &str) -> Vec<String> {
+        let streams = self
+            .away_streams(AwayQuery {
+                accounts: &[bare_jid],
+                with_presence: true,
+                ..AwayQuery::default()
+            })
+            .await;
+        streams
+            .into_iter()
+            .filter(|stream| {
+                stream.available
+                    && stream.last_presence.as_deref().is_some_and(|presence| {
+                        presence_wants_pep_node(self, &stream.full_jid, presence, node)
+                    })
+            })
+            .map(|stream| stream.full_jid)
+            .collect()
     }
 }

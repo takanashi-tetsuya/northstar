@@ -330,6 +330,12 @@ pub(super) enum SmTeardownScope<'a> {
     /// Every stream bound to one canonical full JID.
     #[cfg_attr(not(test), allow(dead_code))]
     FullJid(&'a str),
+    /// The streams that `connection_id` has replaced at its full JID.
+    Replaced {
+        user_id: Uuid,
+        full_jid: &'a str,
+        connection_id: Uuid,
+    },
     /// Every stream.
     All,
     /// Streams whose resumption window has ended.
@@ -376,6 +382,16 @@ impl<'a> SmTeardownScope<'a> {
                 full_jid: Some(full_jid),
                 ..none("full")
             },
+            Self::Replaced {
+                user_id,
+                full_jid,
+                connection_id,
+            } => SmTeardownScopeArgs {
+                session_id: Some(connection_id),
+                user_id: Some(user_id),
+                full_jid: Some(full_jid),
+                ..none("replaced")
+            },
             Self::All => none("all"),
             Self::Expired => none("expired"),
         }
@@ -394,16 +410,7 @@ pub(super) async fn take_sm_teardown_scope(
     let mut transaction = pool.begin().await?;
     let presence_deadline =
         tokio::time::Instant::now() + std::time::Duration::from_secs(lease_seconds);
-    let rows = sqlx::query("SELECT * FROM northstar_sm_take_teardown($1,$2,$3,$4,$5,$6,$7)")
-        .bind(scope.name)
-        .bind(scope.session_id)
-        .bind(scope.user_id)
-        .bind(scope.generation_exclusive)
-        .bind(scope.full_jid)
-        .bind(token)
-        .bind(lease)
-        .fetch_all(&mut *transaction)
-        .await?;
+    let rows = lease_teardown(&mut *transaction, &scope, token, lease).await?;
     let pending: i64 =
         sqlx::query_scalar("SELECT northstar_sm_teardown_pending($1,$2,$3,$4,$5,$6)")
             .bind(scope.name)
@@ -422,6 +429,49 @@ pub(super) async fn take_sm_teardown_scope(
             .collect::<Result<_>>()?,
         pending: usize::try_from(pending).context("SM pending count overflow")?,
     })
+}
+
+/// Lease the streams which `connection_id` has replaced: the client started
+/// again with the same resource and did not resume them.
+pub async fn take_replaced_sm_sessions(
+    pool: &PgPool,
+    entropy: &northstar_session_core::SessionEntropy,
+    replaced: &northstar_session_application::sm_teardown::ReplacedResource<'_>,
+    lease_seconds: u64,
+) -> Result<Vec<SmTeardownSnapshot>> {
+    let scope = SmTeardownScope::Replaced {
+        user_id: replaced.user_id,
+        full_jid: replaced.full_jid,
+        connection_id: replaced.connection_id,
+    };
+    let lease = seconds_i64(lease_seconds, "SM teardown lease")?;
+    let presence_deadline =
+        tokio::time::Instant::now() + std::time::Duration::from_secs(lease_seconds);
+    lease_teardown(pool, &scope.args(), entropy.teardown_token(), lease)
+        .await?
+        .iter()
+        .map(|row| sm_teardown_snapshot(row, presence_deadline))
+        .collect()
+}
+
+async fn lease_teardown(
+    executor: impl sqlx::PgExecutor<'_>,
+    scope: &SmTeardownScopeArgs<'_>,
+    token: Uuid,
+    lease: i64,
+) -> Result<Vec<sqlx::postgres::PgRow>> {
+    Ok(
+        sqlx::query("SELECT * FROM northstar_sm_take_teardown($1,$2,$3,$4,$5,$6,$7)")
+            .bind(scope.name)
+            .bind(scope.session_id)
+            .bind(scope.user_id)
+            .bind(scope.generation_exclusive)
+            .bind(scope.full_jid)
+            .bind(token)
+            .bind(lease)
+            .fetch_all(executor)
+            .await?,
+    )
 }
 
 fn sm_teardown_snapshot(

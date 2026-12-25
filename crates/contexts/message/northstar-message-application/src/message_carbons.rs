@@ -26,6 +26,7 @@ struct Summary {
     failed: usize,
     timed_out: usize,
     timed_out_targets: Vec<String>,
+    delivered_targets: Vec<String>,
 }
 
 type AttemptFuture<'a> = Pin<Box<dyn Future<Output = Attempt> + Send + 'a>>;
@@ -117,6 +118,17 @@ pub trait CarbonDeliveryPort {
         }
     }
 
+    /// Leaves the Carbon in the queues of the suspended streams of the account.
+    /// `connections` are the connections that have been taken care of.
+    fn deliver_away(
+        &self,
+        _request: CarbonFanout<'_>,
+        _peer: &str,
+        _connections: &[Uuid],
+    ) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
+
     fn enqueue_captured(
         &self,
         route: Option<&ExactMessageRoute>,
@@ -175,7 +187,7 @@ pub enum CarbonExclusion<'a> {
 }
 
 impl<'a> CarbonExclusion<'a> {
-    fn jid(self) -> &'a str {
+    pub fn jid(self) -> &'a str {
         match self {
             Self::FullJid(jid) => jid,
             Self::Exact(route) => &route.full_jid,
@@ -238,7 +250,10 @@ async fn bounded_fanout(
     let mut summary = Summary::default();
     while let Some((target, result)) = in_flight.next().await {
         match result {
-            Ok(Attempt::Delivered) => summary.delivered += 1,
+            Ok(Attempt::Delivered) => {
+                summary.delivered += 1;
+                summary.delivered_targets.push(target);
+            }
             Ok(Attempt::Skipped) => {}
             Ok(Attempt::Failed) => summary.failed += 1,
             Err(_) => {
@@ -282,7 +297,7 @@ async fn local_fanout<P: CarbonDeliveryPort + Sync>(
     peer: &str,
     sessions: Vec<LocalCarbonTarget<P::Session>>,
     session_resources: usize,
-) {
+) -> Vec<String> {
     let CarbonFanout {
         bare,
         forwarded,
@@ -331,6 +346,7 @@ async fn local_fanout<P: CarbonDeliveryPort + Sync>(
         direction = direction.as_str(),
         "completed local XEP-0280 Carbon fanout"
     );
+    summary.delivered_targets
 }
 
 pub async fn send_sent_carbons<P: CarbonDeliveryPort + Sync>(
@@ -453,23 +469,47 @@ pub struct PreparedCarbonFanout<'a, S> {
     request: CarbonFanout<'a>,
     peer: String,
     sessions: Vec<LocalCarbonTarget<S>>,
-    session_resources: usize,
+    /// All local connections of the account.
+    connections: Vec<(String, Uuid)>,
     routes: Vec<ExactMessageRoute>,
 }
 
 impl<S: Send + Sync> PreparedCarbonFanout<'_, S> {
     pub async fn deliver<P: CarbonDeliveryPort<Session = S> + Sync>(self, port: &P) {
         let request = self.request;
-        local_fanout(
+        let delivered = local_fanout(
             port,
             request,
             &self.peer,
             self.sessions,
-            self.session_resources,
+            self.connections.len(),
         )
         .await;
         port.route_captured_remote(request, &self.routes).await;
+        // A connection that has ended meanwhile may have left a suspended stream.
+        let present = local_connections(port, &port.sessions(request.bare));
+        let connections: Vec<_> = self
+            .connections
+            .into_iter()
+            .filter(|connection| delivered.contains(&connection.0) || present.contains(connection))
+            .map(|(_, id)| id)
+            .chain(self.routes.iter().map(|route| route.connection_id))
+            .collect();
+        port.deliver_away(request, &self.peer, &connections).await;
     }
+}
+
+fn local_connections<P: CarbonDeliveryPort>(
+    port: &P,
+    sessions: &[(String, P::Session)],
+) -> Vec<(String, Uuid)> {
+    sessions
+        .iter()
+        .filter_map(|(jid, session)| {
+            let route = port.local_route(jid, session)?;
+            Some((jid.clone(), route.connection_id))
+        })
+        .collect()
 }
 
 async fn capture_carbons<'a, P: CarbonDeliveryPort + Sync>(
@@ -492,7 +532,7 @@ async fn capture_carbons<'a, P: CarbonDeliveryPort + Sync>(
         return None;
     };
     let sessions = port.sessions(bare);
-    let session_resources = sessions.len();
+    let connections = local_connections(port, &sessions);
     let sessions = sessions
         .into_iter()
         .filter_map(|(jid, session)| {
@@ -520,7 +560,7 @@ async fn capture_carbons<'a, P: CarbonDeliveryPort + Sync>(
         request,
         peer,
         sessions,
-        session_resources,
+        connections,
         routes,
     })
 }

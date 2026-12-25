@@ -39,6 +39,15 @@ impl SmTeardownClaim for crate::sm::SmTeardownSnapshot {
 impl SmTeardownRepository for PostgresSmTeardownRepository {
     type Snapshot = crate::sm::SmTeardownSnapshot;
 
+    async fn take_replaced(
+        &self,
+        replaced: ReplacedResource<'_>,
+        lease_seconds: u64,
+    ) -> Result<Vec<Self::Snapshot>> {
+        crate::sm::take_replaced_sm_sessions(&self.pool, &self.entropy, &replaced, lease_seconds)
+            .await
+    }
+
     async fn take_exact(
         &self,
         session_id: Uuid,

@@ -237,6 +237,7 @@ pub async fn pep_owner_set<S: PepSession>(
                 expected: &current,
                 config: &config,
             });
+            let suspended = suspended_resources(session, &user, node).await;
             let factory = move |audience: &PepAudienceSnapshot| {
                 pep_audience_messages(
                     session.pep_audience_routing(),
@@ -245,6 +246,7 @@ pub async fn pep_owner_set<S: PepSession>(
                     node,
                     &event,
                     audience,
+                    &suspended,
                 )
             };
             let outcome = service
@@ -263,6 +265,7 @@ pub async fn pep_owner_set<S: PepSession>(
                 connection_id: session.pep_connection_id(),
                 node,
             });
+            let suspended = suspended_resources(session, &user, node).await;
             let factory = move |audience: &PepAudienceSnapshot| {
                 pep_audience_messages(
                     session.pep_audience_routing(),
@@ -271,6 +274,7 @@ pub async fn pep_owner_set<S: PepSession>(
                     node,
                     &event,
                     audience,
+                    &suspended,
                 )
             };
             let outcome = service.execute_pep_purge_node(cmd, &factory).await?.outcome;
@@ -286,6 +290,7 @@ pub async fn pep_owner_set<S: PepSession>(
                 connection_id: session.pep_connection_id(),
                 node,
             });
+            let suspended = suspended_resources(session, &user, node).await;
             let factory = move |audience: &PepAudienceSnapshot| {
                 pep_audience_messages(
                     session.pep_audience_routing(),
@@ -294,6 +299,7 @@ pub async fn pep_owner_set<S: PepSession>(
                     node,
                     &event,
                     audience,
+                    &suspended,
                 )
             };
             let outcome = service

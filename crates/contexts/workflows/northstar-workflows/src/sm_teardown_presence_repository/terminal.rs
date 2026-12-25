@@ -172,9 +172,31 @@ WITH source AS MATERIALIZED (
      WHERE owner.id=$1 AND NOT owner.is_disabled
        AND owner.username || '@' || $4::text = $3::text
        AND (($7 IS NULL AND owner.auth_generation=$5::bigint) OR stream.id IS NOT NULL)
-), subscribers AS MATERIALIZED (
+), successor AS MATERIALIZED (
+    -- The client has the same resource again with a new connection, and its
+    -- subscribers have the presence of that one.
+    SELECT FROM source JOIN jsonb_array_elements($10::jsonb) candidate(value)
+        ON candidate.value->'route'->>'full_jid' = $2
+       AND (candidate.value->'route'->>'account_id')::uuid = source.id
+       AND (candidate.value->'route'->>'connection_id')::uuid <> source.connection_id
+     WHERE (candidate.value->>'available')::bool
+     LIMIT 1
+), all_subscribers AS MATERIALIZED (
     SELECT contact_jid FROM roster_items
-     WHERE owner_id=$1 AND $9::bool AND subscription IN ('from','both')
+     WHERE owner_id=$1 AND subscription IN ('from','both')
+), subscribers AS MATERIALIZED (
+    SELECT contact_jid FROM all_subscribers
+     WHERE $9::bool AND NOT EXISTS (SELECT FROM successor)
+), suspended_lists AS MATERIALIZED (
+    -- The connection that has selected the privacy list is gone.
+    SELECT stream.user_id AS owner_id, stream.connection_id,
+           stream.active_privacy_list AS list_name
+      FROM sm_resume_sessions stream
+     WHERE stream.resumable AND stream.active_privacy_list IS NOT NULL
+       AND (stream.user_id, stream.connection_id) IN (
+           SELECT (candidate.value->'route'->>'account_id')::uuid,
+                  (candidate.value->'route'->>'connection_id')::uuid
+             FROM jsonb_array_elements($10::jsonb) candidate(value))
 ), routes AS MATERIALIZED (
     SELECT candidate.ordinality AS route_ordinal, candidate.value->'route' AS route,
            recipient.id AS recipient_id,
@@ -184,6 +206,10 @@ WITH source AS MATERIALIZED (
                SELECT FROM privacy_active_sessions active
                 WHERE active.owner_id=recipient.id
                   AND active.connection_id=(candidate.value->'route'->>'connection_id')::uuid
+           ) OR EXISTS (
+               SELECT FROM suspended_lists list
+                WHERE list.owner_id=recipient.id
+                  AND list.connection_id=(candidate.value->'route'->>'connection_id')::uuid
            ) AS expects_active
       FROM jsonb_array_elements($10::jsonb) WITH ORDINALITY candidate
       JOIN users recipient ON recipient.id=(candidate.value->'route'->>'account_id')::uuid
@@ -195,17 +221,21 @@ WITH source AS MATERIALIZED (
     SELECT route_ordinal, recipient_id, route, bare AS scope, expects_active,
            bare=$3 AS sibling
       FROM routes WHERE available AND (bare IN (SELECT contact_jid FROM subscribers)
-           OR ($9 AND bare=$3))
+           OR ($9 AND bare=$3 AND NOT EXISTS (SELECT FROM successor)))
     UNION
     SELECT routes.route_ordinal, routes.recipient_id, routes.route, directed.value->>'scope',
            routes.expects_active, false
       FROM jsonb_array_elements($11::jsonb) directed(value)
       JOIN routes ON (routes.route - 'node_id') = ((directed.value->'route') - 'node_id')
+     WHERE NOT (EXISTS (SELECT FROM successor)
+                AND (bare=$3 OR bare IN (SELECT contact_jid FROM all_subscribers)))
     UNION
     SELECT NULL, NULL, NULL, contact_jid, false, false FROM subscribers
      WHERE split_part(contact_jid, '@', 2) <> $4 AND contact_jid <> $4
     UNION
-    SELECT NULL, NULL, NULL, unnest($12::text[]), false, false
+    SELECT NULL, NULL, NULL, peer, false, false FROM unnest($12::text[]) peer
+     WHERE NOT (EXISTS (SELECT FROM successor)
+                AND split_part(peer, '/', 1) IN (SELECT contact_jid FROM all_subscribers))
 ), audience AS MATERIALIZED (
     SELECT *, row_number() OVER (ORDER BY route_ordinal NULLS LAST, scope, sibling DESC) AS position
       FROM candidates
@@ -229,6 +259,12 @@ WITH source AS MATERIALIZED (
     UNION ALL
     SELECT id, connection_id, suspended_list, 'infinity'::timestamptz
       FROM source WHERE suspended_list IS NOT NULL
+    UNION ALL
+    SELECT owner_id, connection_id, list_name, 'infinity'::timestamptz
+      FROM suspended_lists list
+     WHERE NOT EXISTS (SELECT FROM privacy_active_sessions active
+                        WHERE active.owner_id=list.owner_id
+                          AND active.connection_id=list.connection_id)
 ), block_facts AS (
     SELECT owner_id, array_agg(blocked_jid::text) AS patterns
       FROM blocked_jids

@@ -472,6 +472,13 @@ impl SessionSmHost for ServerNode {
         ServerNode::revoke_sm_session_with_teardown(self, id).await
     }
 
+    async fn finish_replaced_sm_sessions(
+        &self,
+        replaced: northstar_session_application::sm_teardown::ReplacedResource<'_>,
+    ) -> anyhow::Result<()> {
+        ServerNode::finish_replaced_sm_sessions(self, replaced).await
+    }
+
     fn sm_buffer_limits(&self) -> SmBufferLimits {
         northstar_session_application::sm::SmBufferLimits {
             max_unacked_stanzas: self.config.sm_max_unacked_stanzas,
@@ -617,11 +624,13 @@ impl SessionMucHost for ServerNode {
     async fn begin_suspended_muc_resume(
         &self,
         endpoints: &[Arc<SuspendedMucEndpoint>],
+        capacity: &northstar_session_application::sm_capacity::SmCapacityLease,
         base_stanzas: usize,
         base_bytes: usize,
     ) -> bool {
         northstar_stream::local_routes::suspended_muc::begin_suspended_muc_resume(
             endpoints,
+            capacity,
             base_stanzas,
             base_bytes,
         )
@@ -647,18 +656,24 @@ impl SessionMucHost for ServerNode {
         northstar_muc_xmpp::resume::commit_local_muc_resume(self, restored, sender, capacity).await
     }
 
-    async fn mark_suspended_muc_durable(&self, endpoints: Vec<Arc<SuspendedMucEndpoint>>) -> bool {
-        ServerNode::mark_suspended_muc_durable(self, endpoints).await
+    async fn mark_suspended_muc_durable(
+        &self,
+        connection_id: uuid::Uuid,
+        endpoints: Vec<Arc<SuspendedMucEndpoint>>,
+    ) -> bool {
+        ServerNode::mark_suspended_muc_durable(self, connection_id, endpoints).await
     }
 
     async fn pause_suspended_muc_delivery(
         &self,
         sm_session_id: uuid::Uuid,
+        connection_id: uuid::Uuid,
     ) -> Vec<Arc<SuspendedMucEndpoint>> {
         northstar_stream::local_routes::suspended_muc::pause_suspended_muc_delivery(
             &self.room.muc_occupants,
             &self.room.suspended_muc_sessions,
             sm_session_id,
+            connection_id,
         )
         .await
     }
@@ -670,8 +685,12 @@ impl SessionMucHost for ServerNode {
         northstar_muc_xmpp::resume::restore_local_muc_occupants(self, request).await
     }
 
-    async fn seal_suspended_muc_endpoints(&self, endpoints: &[Arc<SuspendedMucEndpoint>]) {
-        ServerNode::seal_suspended_muc_endpoints(self, endpoints).await
+    async fn seal_suspended_muc_endpoints(
+        &self,
+        connection_id: uuid::Uuid,
+        endpoints: &[Arc<SuspendedMucEndpoint>],
+    ) {
+        ServerNode::seal_suspended_muc_endpoints(self, connection_id, endpoints).await
     }
 
     async fn refresh_muc_occupant_activity(

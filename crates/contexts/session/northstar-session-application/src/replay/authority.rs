@@ -60,10 +60,12 @@ pub enum ReplayPreparation {
 pub trait ReplayAuthorityRepository:
     ReplayRepository + super::pending_presence::PendingPresenceRepository
 {
+    /// Claim the next page with `page_claim`, a new token.
     fn claim_current_page(
         &self,
         session: &ReplaySession,
         authority: ReplayPageAuthority<'_>,
+        page_claim: uuid::Uuid,
         bind2_mam_catchup: bool,
         offline_ttl_days: i64,
     ) -> impl Future<Output = Result<AuthorizedReplayClaim>> + Send;
@@ -80,10 +82,17 @@ impl<R: ReplayAuthorityRepository> ReplayService<R> {
         &self,
         session: &ReplaySession,
         authority: ReplayPageAuthority<'_>,
+        page_claim: uuid::Uuid,
         bind2_mam_catchup: bool,
     ) -> Result<AuthorizedReplayClaim> {
         self.repository
-            .claim_current_page(session, authority, bind2_mam_catchup, self.offline_ttl_days)
+            .claim_current_page(
+                session,
+                authority,
+                page_claim,
+                bind2_mam_catchup,
+                self.offline_ttl_days,
+            )
             .await
     }
 

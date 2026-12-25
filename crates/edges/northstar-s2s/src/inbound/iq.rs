@@ -203,6 +203,9 @@ pub(super) async fn route_inbound_iq<H: InboundHost>(
             return Ok(unavailable());
         }
     } else if full_target {
+        if !request {
+            state.keep_iq_answer(to, from, raw).await;
+        }
         return Ok(unavailable());
     } else if let Some(username) = recipient_name {
         // Bare account IQ service policy remains account scoped.

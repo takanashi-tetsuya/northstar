@@ -637,7 +637,8 @@ impl ComponentAdmissionErrors {
         match outcome {
             FederationAdmissionOutcome::Admitted => None,
             FederationAdmissionOutcome::Rejected(rejection) => match rejection {
-                FederationAdmissionRejection::QuotaExceeded => self.quota_exceeded,
+                FederationAdmissionRejection::QuotaExceeded
+                | FederationAdmissionRejection::DomainQuotaExceeded => self.quota_exceeded,
                 FederationAdmissionRejection::Invalid => self.invalid,
                 FederationAdmissionRejection::Unavailable => self.unavailable,
             },

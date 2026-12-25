@@ -35,6 +35,17 @@ pub trait IqVisibilityHost: Send + Sync {
         &self,
         route: &ExactMessageRoute,
     ) -> impl Future<Output = Result<bool>> + Send;
+
+    /// Keeps the answer to a request of a client whose stream is suspended. It would wait
+    /// for the answer for ever, because it does not send the request again.
+    fn keep_iq_answer(
+        &self,
+        _full_jid: &str,
+        _from: &str,
+        _stanza: &str,
+    ) -> impl Future<Output = ()> + Send {
+        std::future::ready(())
+    }
 }
 
 /// One resource incarnation and the volatile inputs sampled before the policy read.

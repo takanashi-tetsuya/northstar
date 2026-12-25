@@ -201,7 +201,7 @@ pub(super) async fn xmpps_tcp_connection<H: C2sHost>(
     ))
     .catch_unwind()
     .await;
-    finish_protocol_session(&mut session, transport)
+    finish_protocol_session(&mut session, &mut rx, transport)
         .await
         .map(|_| ())
 }
@@ -272,7 +272,7 @@ pub(super) async fn tcp_connection<H: C2sHost, L: FnOnce() -> NativeTlsSnapshot>
     })
     .catch_unwind()
     .await;
-    finish_protocol_session(&mut session, transport).await
+    finish_protocol_session(&mut session, &mut rx, transport).await
 }
 
 pub(super) fn channel_bindings(
@@ -349,7 +349,7 @@ where
     .await;
     // A revocation can also stop a pending live write or win alongside any
     // other exit. As on WebSocket, a revoked stream is never left resumable.
-    if signals.is_revoked() {
+    if signals.forbids_resumption() {
         session.forbid_sm_resume();
     }
     outcome
@@ -419,7 +419,7 @@ where
                 return Ok(DriveOutcome::Done);
             }
             _ = signals.backpressured() => return Ok(backpressure_exit(session)),
-            // `drive_io` forbids resume for a revoked stream.
+            // `drive_io` forbids resume for a stream that is revoked for good.
             _ = signals.revoked() => {
                 tcp_terminate(&mut io, session, signals.revocation_reason()).await;
                 return Ok(DriveOutcome::Done);
@@ -623,26 +623,49 @@ where
                     // channel starts only after the action/control frame above
                     // has reached the transport, avoiding a self-channel stall.
                     session.start_post_action_tasks();
+                    // One read can hold many stanzas, and each can add to the
+                    // queue: a room sends every message back to its sender.
+                    for _ in 0..OUTPUT_PER_FRAME {
+                        if !session.is_stream_open() || !session.sm_window_open() {
+                            break;
+                        }
+                        let Ok(outgoing) = rx.try_recv() else { break };
+                        if !tcp_deliver(&mut io, session, outgoing, &cancellation).await? {
+                            return Ok(DriveOutcome::Done);
+                        }
+                    }
                 }
             }
             outgoing = rx.recv(), if sm_window_open => {
-                let Some(mut outgoing) = outgoing else { return Ok(DriveOutcome::Done); };
-                outgoing.leave_queue();
-                let outgoing = session.csi_filter_outbound(outgoing);
-                if let Some(outgoing) = outgoing {
-                    if !tcp_record_and_send_item(
-                        &mut io,
-                        session,
-                        &outgoing,
-                        !session.is_stream_open(),
-                        &cancellation,
-                    ).await? || !tcp_request_sm_ack(&mut io, session, &cancellation).await? {
-                        return Ok(DriveOutcome::Done);
-                    }
+                let Some(outgoing) = outgoing else { return Ok(DriveOutcome::Done); };
+                if !tcp_deliver(&mut io, session, outgoing, &cancellation).await? {
+                    return Ok(DriveOutcome::Done);
                 }
             }
         }
     }
+}
+
+/// How much of the queue is written after each stanza of the client, so that
+/// the queue does not grow while the client sends faster than it is answered.
+const OUTPUT_PER_FRAME: usize = 16;
+
+/// Writes one item of the queue. False once a termination has stopped the write.
+async fn tcp_deliver<S: AsyncWrite + Unpin, P: StreamSession + direct_delivery::DirectWritePort>(
+    io: &mut S,
+    session: &mut P,
+    mut outgoing: northstar_stream::outbound::OutboundItem,
+    cancellation: &LiveWriteCancellation<'_>,
+) -> Result<bool> {
+    outgoing.leave_queue();
+    let Some(outgoing) = session.csi_filter_outbound(outgoing) else {
+        return Ok(true);
+    };
+    let opening = !session.is_stream_open();
+    Ok(
+        tcp_record_and_send_item(io, session, &outgoing, opening, cancellation).await?
+            && tcp_request_sm_ack(io, session, cancellation).await?,
+    )
 }
 
 fn backpressure_exit<S, P: StreamSession>(session: &P) -> DriveOutcome<S> {

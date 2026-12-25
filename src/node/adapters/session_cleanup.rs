@@ -95,16 +95,23 @@ impl ServerNode {
 impl SessionCleanupPorts for SessionCleanupAdapters {
     async fn snapshot_suspended_muc_for_disconnect(
         &self,
+        connection_id: Uuid,
         endpoints: &[Arc<SuspendedMucEndpoint>],
         snapshot: &mut SmSessionSnapshot,
     ) -> Result<()> {
         self.sm
-            .snapshot_suspended_muc_for_disconnect(endpoints, snapshot)
+            .snapshot_suspended_muc_for_disconnect(connection_id, endpoints, snapshot)
             .await
     }
 
-    async fn seal_suspended_muc_endpoints(&self, endpoints: &[Arc<SuspendedMucEndpoint>]) {
-        self.sm.seal_suspended_muc_endpoints(endpoints).await;
+    async fn seal_suspended_muc_endpoints(
+        &self,
+        connection_id: Uuid,
+        endpoints: &[Arc<SuspendedMucEndpoint>],
+    ) {
+        self.sm
+            .seal_suspended_muc_endpoints(connection_id, endpoints)
+            .await;
     }
 
     fn mark_memory_invariant_failure(&self) {
@@ -124,8 +131,14 @@ impl SessionCleanupPorts for SessionCleanupAdapters {
             .await
     }
 
-    async fn mark_suspended_muc_durable(&self, endpoints: Vec<Arc<SuspendedMucEndpoint>>) -> bool {
-        self.sm.mark_suspended_muc_durable(endpoints).await
+    async fn mark_suspended_muc_durable(
+        &self,
+        connection_id: Uuid,
+        endpoints: Vec<Arc<SuspendedMucEndpoint>>,
+    ) -> bool {
+        self.sm
+            .mark_suspended_muc_durable(connection_id, endpoints)
+            .await
     }
 
     fn queue_promotion(

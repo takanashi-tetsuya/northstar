@@ -139,6 +139,7 @@ fn suspended_buffer(stanzas: &[&str]) -> SuspendedMucBuffer {
     let mut buffer = SuspendedMucBuffer {
         phase: SuspendedMucPhase::Collecting,
         snapshot_owned: false,
+        resumed_by: None,
         base_stanzas: 0,
         base_bytes: 0,
         bytes: 0,
@@ -307,7 +308,7 @@ async fn suspended_muc_checkpoint_snapshot_keeps_ownership_until_commit() {
     }
     // A failed durable checkpoint seals the original owner without taking
     // or clearing a byte, so cleanup can still promote the exact FIFO.
-    seal_suspended_muc_buffer(&endpoint).await;
+    seal_suspended_muc_buffer(&endpoint, uuid::Uuid::nil()).await;
     {
         let buffer = endpoint.buffer.lock().await;
         assert!(matches!(&buffer.phase, SuspendedMucPhase::Sealed));
@@ -389,7 +390,7 @@ async fn disconnect_fence_survives_a_busy_checkpoint_buffer_without_clearing_it(
     assert!(matches!(&buffer.phase, SuspendedMucPhase::CheckpointOwned));
     drop(buffer);
 
-    seal_suspended_muc_buffer(&endpoint).await;
+    seal_suspended_muc_buffer(&endpoint, uuid::Uuid::nil()).await;
     let buffer = endpoint.buffer.lock().await;
     assert!(buffer.snapshot_owned);
     assert!(matches!(&buffer.phase, SuspendedMucPhase::Sealed));

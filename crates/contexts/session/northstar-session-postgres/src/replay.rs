@@ -27,8 +27,8 @@ pub use self::offline_delivery::{
 };
 pub use self::offline_delivery::{
     acknowledge_durable_delivery, acquire_offline_replay_lease, claim_offline_replay_page,
-    fence_durable_socket_write, release_offline_replay_lease, release_untransferred_offline_claims,
-    renew_offline_replay_before_send,
+    fence_durable_socket_write, release_offline_replay_lease, release_replay_leftovers,
+    release_untransferred_offline_claims, renew_offline_replay_before_send,
 };
 pub(crate) use self::offline_delivery::{claim_current_page, prepare_current_message};
 #[cfg(test)]

@@ -2583,6 +2583,158 @@ class XmppWebSocket:
         self.sock.close()
 
 
+def suspended_device_conformance() -> None:
+    """A phone without a network misses nothing while a computer is online.
+
+    A client that resumes its stream (XEP-0198) does not ask what happened to
+    the account meanwhile, so everything the connected device got has to wait
+    for the other one, and others must not take that one for offline.
+    """
+    owner, friend = "away_owner_it", "away_friend_it"
+    for username in (owner, friend):
+        status, result = register_account(username, PASSWORD)
+        check(status == 201, f"registration of {username} failed: {result}")
+    owner_jid, friend_jid = f"{owner}@{DOMAIN}", f"{friend}@{DOMAIN}"
+    client = "xmlns='jabber:client'"
+
+    def request(session: XmppWebSocket, request_id: str, payload: str, kind: str = "set") -> str:
+        session.send(f"<iq {client} type='{kind}' id='{request_id}'>{payload}</iq>")
+        reply, _ = session.receive_until(f"id='{request_id}'")
+        check("type='result'" in reply, f"{request_id} failed: {reply}")
+        return reply
+
+    def settled(session: XmppWebSocket, request_id: str) -> str:
+        """Everything the server had for the session before it answers."""
+        frames = []
+        for index in range(3):
+            session.send(
+                f"<iq {client} type='get' id='{request_id}-{index}'><ping xmlns='urn:xmpp:ping'/></iq>"
+            )
+            _, seen = session.receive_until(f"id='{request_id}-{index}'")
+            frames.extend(seen)
+            time.sleep(0.3)
+        return "".join(frames)
+
+    disco = (
+        "<query xmlns='http://jabber.org/protocol/disco#info' node='{node}'>"
+        "<identity category='client' type='phone' name='it'/>"
+        "<feature var='http://jabber.org/protocol/caps'/>"
+        "<feature var='http://jabber.org/protocol/disco#info'/>"
+        "<feature var='urn:xmpp:bookmarks:1+notify'/></query>"
+    )
+    version = base64.b64encode(
+        hashlib.sha1(
+            b"client/phone//it<http://jabber.org/protocol/caps<"
+            b"http://jabber.org/protocol/disco#info<urn:xmpp:bookmarks:1+notify<"
+        ).digest()
+    ).decode()
+    node = "https://it.example/client"
+    phone = XmppWebSocket(owner, PASSWORD, "phone", initial_presence=False)
+    phone.send("<enable xmlns='urn:xmpp:sm:3' resume='true'/>")
+    enabled, _ = phone.receive_until("<enabled ")
+    resume_id = re.search(r"id='([^']+)'", enabled).group(1)
+    request(phone, "away-roster", "<query xmlns='jabber:iq:roster'/>", "get")
+    request(phone, "away-carbons", "<enable xmlns='urn:xmpp:carbons:2'/>")
+    request(phone, "away-blocklist", "<blocklist xmlns='urn:xmpp:blocking'/>", "get")
+    phone.send(
+        f"<presence {client}><status>on the train</status>"
+        f"<c xmlns='http://jabber.org/protocol/caps' hash='sha-1' node='{node}' ver='{version}'/>"
+        "</presence>"
+    )
+    question, _ = phone.receive_until("disco#info")
+    question = ET.fromstring(question)
+    phone.send(
+        f"<iq {client} type='result' id='{question.get('id')}' to='{question.get('from')}'>"
+        + disco.format(node=f"{node}#{version}")
+        + "</iq>"
+    )
+    other = XmppWebSocket(friend, PASSWORD, "home")
+    other.send(f"<presence {client} type='subscribe' to='{owner_jid}'/>")
+    phone.receive_until("type='subscribe'")
+    phone.send(f"<presence {client} type='subscribed' to='{friend_jid}'/>")
+    phone.send(f"<presence {client} type='subscribe' to='{friend_jid}'/>")
+    other.receive_until("type='subscribe'")
+    other.send(f"<presence {client} type='subscribed' to='{owner_jid}'/>")
+    settled(other, "away-friend")
+    other.close()
+    computer = XmppWebSocket(owner, PASSWORD, "computer")
+    computer.receive_until("on the train")
+    phone.send(
+        f"<iq {client} type='get' id='away-question' to='{owner_jid}/computer'>"
+        "<query xmlns='jabber:iq:version'/></iq>"
+    )
+    computer.receive_until("away-question")
+    settled(phone, "away-ready")
+    phone.send("<r xmlns='urn:xmpp:sm:3'/>")
+    phone.receive_until("<a ")
+    phone.abort()
+    time.sleep(0.5)
+
+    # Whoever comes online now is told that the phone is still there.
+    other = XmppWebSocket(friend, PASSWORD, "home")
+    seen, _ = other.receive_until("on the train")
+    check(f"{owner_jid}/phone" in seen, f"another resource was shown: {seen}")
+    tablet = XmppWebSocket(owner, PASSWORD, "tablet")
+    tablet.receive_until("on the train")
+    tablet.close()
+
+    other.send(f"<presence {client}><show>dnd</show><status>do not disturb</status></presence>")
+    for message, kind, target in (
+        ("away-one", "chat", owner_jid),
+        ("away-two", "chat", f"{owner_jid}/computer"),
+        ("away-news", "headline", owner_jid),
+    ):
+        other.send(
+            f"<message {client} type='{kind}' to='{target}' id='{message}'><body>{message}</body></message>"
+        )
+    computer.receive_until("away-two")
+    computer.send(
+        f"<message {client} type='chat' to='{friend_jid}' id='away-own'><body>away-own</body></message>"
+    )
+    computer.send(
+        f"<iq {client} type='result' id='away-question' to='{owner_jid}/phone'>"
+        "<query xmlns='jabber:iq:version'><name>it</name><version>1</version></query></iq>"
+    )
+    request(
+        computer,
+        "away-contact",
+        f"<query xmlns='jabber:iq:roster'><item jid='new-contact@{DOMAIN}' name='New'/></query>",
+    )
+    request(
+        computer,
+        "away-block",
+        f"<block xmlns='urn:xmpp:blocking'><item jid='nuisance@{DOMAIN}'/></block>",
+    )
+    request(
+        computer,
+        "away-bookmark",
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'><publish node='urn:xmpp:bookmarks:1'>"
+        f"<item id='away-room@conference.{DOMAIN}'><conference xmlns='urn:xmpp:bookmarks:1'/></item>"
+        "</publish></pubsub>",
+    )
+    computer.send(f"<presence {client}><status>in a meeting</status></presence>")
+    settled(computer, "away-computer")
+    settled(other, "away-other")
+
+    phone = XmppWebSocket(owner, PASSWORD, "phone", resume=(resume_id, 0))
+    received = settled(phone, "away-phone")
+    for expected in (
+        "do not disturb",
+        "<body>away-one</body>",
+        "<body>away-two</body>",
+        "<body>away-news</body>",
+        "<body>away-own</body>",
+        "id='away-question'",
+        f"new-contact@{DOMAIN}",
+        f"nuisance@{DOMAIN}",
+        f"away-room@conference.{DOMAIN}",
+        "in a meeting",
+    ):
+        check(expected in received, f"the resumed phone missed {expected!r}: {received}")
+    for session in (phone, computer, other):
+        session.close()
+
+
 def create_muc_controls_room(
     client: XmppWebSocket, room: str, timeout: float = 10
 ) -> None:
@@ -3292,6 +3444,7 @@ def run() -> None:
     bosh_sm_cross_transport_resume_conformance()
     bosh_to_websocket_sm_resume_conformance()
     roster_resume_conformance()
+    suspended_device_conformance()
 
     # The SASL core fixture deliberately disables and re-enables Bob while it
     # verifies dummy-SCRAM and account-state behavior. That security transition

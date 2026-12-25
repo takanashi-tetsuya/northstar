@@ -162,6 +162,9 @@ pub async fn handle_muc_invitation_decline(
             if outcome == OfflineStoreOutcome::RecipientUnavailable {
                 return Ok(MucAction::None);
             }
+            session
+                .host()
+                .offer_stored_message(recipient.id, &target_raw);
             if let Err(error) = session
                 .host()
                 .dispatch_push_notification(recipient.id)

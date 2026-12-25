@@ -1,6 +1,6 @@
 use crate::muc_delivery_endpoints::ClusterMucDeliveryEndpoints;
 use northstar_room_core::occupancy::{MucOccupantRoute, MUC_EXACT_ROUTE_ENVELOPE_VERSION};
-use northstar_stream::local_routes::{muc::MucOccupant, muc_table::with_local_muc_occupant_exact};
+use northstar_stream::local_routes::{muc::MucOccupant, muc_table::local_muc_occupancy_in};
 
 pub(super) enum PrivateRoute<'a> {
     Legacy(&'a str),
@@ -56,11 +56,9 @@ impl PrivateRoute<'_> {
     ) -> Option<MucOccupant> {
         match self {
             Self::Legacy(nick) => endpoints.cached_recipient(room, nick),
-            Self::Exact { route, .. } => with_local_muc_occupant_exact(
-                &endpoints.occupants,
-                route.identity(room),
-                |current| current.clone(),
-            ),
+            Self::Exact { route, .. } => {
+                local_muc_occupancy_in(&endpoints.occupants, route.identity(room))
+            }
         }
     }
 }

@@ -46,6 +46,7 @@ pub struct OnlineSession {
     /// The protocol actor's exact available/unavailable epoch. Recovery
     /// replay must reject an unavailable/available ABA on this same route.
     pub availability_generation: Arc<AtomicU64>,
+    pub available_since: AvailableSince,
     /// External replay requests join the owning actor's transport-ordered,
     /// bounded post-action supervisor rather than spawning detached work.
     pub post_actions: northstar_session_application::post_actions::PostActionHandle,
@@ -53,7 +54,7 @@ pub struct OnlineSession {
     pub recovery_replay_inflight_epoch: Arc<AtomicU64>,
     /// A completed PG claim pass is coalesced only for its own recovery epoch.
     pub recovery_replay_completed_epoch: Arc<AtomicU64>,
-    /// Bind 2 MAM catch-up suppresses MAM-backed offline projections.
+    /// The client bound with Bind 2 and MAM, and reads its archive from there.
     pub bind2_mam_catchup: bool,
     /// Per-account/resource linearization boundary for MIX presence. Explicit
     /// presence, verified-caps fallback, transport cleanup and an exact SM
@@ -120,6 +121,33 @@ pub struct OnlineSession {
     pub blocklist_observation: Arc<BlocklistObservation>,
 }
 
+/// When a connection became available last. Until its first presence this is
+/// when the connection began.
+#[derive(Clone, Debug)]
+pub struct AvailableSince(Arc<std::sync::Mutex<tokio::time::Instant>>);
+
+impl Default for AvailableSince {
+    fn default() -> Self {
+        Self(Arc::new(std::sync::Mutex::new(tokio::time::Instant::now())))
+    }
+}
+
+impl AvailableSince {
+    fn lock(&self) -> std::sync::MutexGuard<'_, tokio::time::Instant> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn begin(&self) {
+        *self.lock() = tokio::time::Instant::now();
+    }
+
+    pub fn elapsed(&self) -> std::time::Duration {
+        self.lock().elapsed()
+    }
+}
+
 /// A detached local session for tests of crates that cannot name the route-incarnation type.
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_online_session(
@@ -147,6 +175,7 @@ pub fn test_online_session(
             sender: crate::outbound::OutboundSender::new(sender),
             available: Arc::default(),
             availability_generation: Arc::default(),
+            available_since: AvailableSince::default(),
             post_actions: northstar_session_application::post_actions::PostActionHandle::default(),
             recovery_replay_inflight_epoch: Arc::default(),
             recovery_replay_completed_epoch: Arc::default(),
@@ -186,7 +215,11 @@ impl OnlineSession {
     /// Ends this route's connection, recording why first so that its
     /// transport names the reason when it closes.
     pub fn terminate(&self, reason: crate::transport::TerminationReason) {
-        self.termination.record(reason);
+        // Somebody may have ended it without a reason. That is not undone by a resumption.
+        let resumed = reason == crate::transport::TerminationReason::Resumed;
+        if !(resumed && self.disconnect.is_cancelled()) {
+            self.termination.record(reason);
+        }
         self.disconnect.cancel();
     }
 

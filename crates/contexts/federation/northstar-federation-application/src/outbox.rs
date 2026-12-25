@@ -270,11 +270,19 @@ mod tests {
     #[test]
     fn enqueue_errors_classify_into_typed_rejections() {
         use northstar_federation_core::{S2sOutboxCapacityExceeded, S2sOutboxInvalidAdmission};
-        let quota = anyhow::Error::new(S2sOutboxCapacityExceeded::PerDomain).context("enqueue");
-        assert_eq!(
-            FederationAdmissionRejection::classify(&quota),
-            FederationAdmissionRejection::QuotaExceeded
-        );
+        for (scope, expected) in [
+            (
+                S2sOutboxCapacityExceeded::PerDomain,
+                FederationAdmissionRejection::DomainQuotaExceeded,
+            ),
+            (
+                S2sOutboxCapacityExceeded::Global,
+                FederationAdmissionRejection::QuotaExceeded,
+            ),
+        ] {
+            let quota = anyhow::Error::new(scope).context("enqueue");
+            assert_eq!(FederationAdmissionRejection::classify(&quota), expected);
+        }
         let invalid = anyhow::Error::new(S2sOutboxInvalidAdmission("bad target"));
         assert_eq!(
             FederationAdmissionRejection::classify(&invalid),

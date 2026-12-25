@@ -1,6 +1,9 @@
 //! Construction, cleanup delegation and registration for maintenance workers.
 
-use crate::node::{adapters::sm_expiry::SmExpiryContext, ServerNode};
+use crate::node::{
+    adapters::{sm_expiry::SmExpiryContext, stored_message_offer::WaitingMessageContext},
+    ServerNode,
+};
 use northstar_abuse_application::challenge::ChallengeCleanupService;
 use northstar_abuse_postgres::challenge::PostgresChallengeRepository;
 use northstar_operations_application::admin_commands::AdminCommandService;
@@ -21,6 +24,7 @@ struct BackgroundMaintenanceContext {
     database: BackgroundHousekeepingContext<PostgresBackgroundHousekeepingRepository>,
     admin: AdminCommandService<WorkflowAdminCommandRepository>,
     sm_expiry: SmExpiryContext,
+    waiting_messages: WaitingMessageContext,
     caps_cache: Arc<northstar_protocol_runtime::caps::CapsCacheIndex>,
     counters: BackgroundHousekeepingCounters,
 }
@@ -32,6 +36,7 @@ fn background_maintenance_context(state: &ServerNode) -> BackgroundMaintenanceCo
         database: background_housekeeping_context(state, counters.clone()),
         admin: state.operations.admin_command_service.clone(),
         sm_expiry: state.sm_expiry_context(),
+        waiting_messages: state.waiting_message_context(),
         caps_cache: Arc::clone(state.session.live().caps_cache()),
         counters,
     }
@@ -52,6 +57,10 @@ impl BackgroundMaintenancePorts for BackgroundMaintenanceContext {
 
     async fn cleanup_expired_sm(&self) -> anyhow::Result<usize> {
         self.sm_expiry.cleanup().await
+    }
+
+    async fn offer_waiting_messages(&self) -> anyhow::Result<usize> {
+        self.waiting_messages.offer().await
     }
 
     fn sweep_caps_cache(&self, now: std::time::Instant) {

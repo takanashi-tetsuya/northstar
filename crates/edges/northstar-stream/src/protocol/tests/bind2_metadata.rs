@@ -25,7 +25,6 @@ async fn a_failed_metadata_read_after_the_binding_commits_closes_the_stream() {
         ["bind reserved", "bind finalized", "archive boundaries"]
     );
     assert!(session.sasl_state.is_none());
-    assert!(!session.bind2_mam_catchup);
     session.finalize().await;
 }
 

@@ -51,6 +51,11 @@ pub trait SessionSmHost: Send + Sync + 'static {
         &self,
         id: uuid::Uuid,
     ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send;
+    /// See `ServerNode::finish_replaced_sm_sessions`.
+    fn finish_replaced_sm_sessions(
+        &self,
+        replaced: northstar_session_application::sm_teardown::ReplacedResource<'_>,
+    ) -> impl std::future::Future<Output = anyhow::Result<()>> + Send;
     /// See `ServerNode::sm_buffer_limits`.
     fn sm_buffer_limits(&self) -> SmBufferLimits;
     /// See `LocalSessionTable::sm_pending_route_removal_signal`.

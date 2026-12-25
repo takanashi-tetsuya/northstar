@@ -77,6 +77,7 @@ pub struct RestoredLocalMucOccupants {
     pub failures: Vec<SmMucMembership>,
     pub replay_suffix: Vec<String>,
     pub(crate) resume_gate: Option<Arc<SuspendedMucEndpoint>>,
+    pub(crate) connection_id: Uuid,
     pub(crate) actors: Vec<RestoredMucActor>,
 }
 
@@ -244,6 +245,7 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
             failures: memberships.to_vec(),
             replay_suffix: Vec::new(),
             resume_gate: None,
+            connection_id,
             actors: Vec::new(),
         };
     };
@@ -252,6 +254,7 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
             failures: memberships.to_vec(),
             replay_suffix: Vec::new(),
             resume_gate: None,
+            connection_id,
             actors: Vec::new(),
         };
     }
@@ -436,7 +439,7 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
             let resumed_cluster_target = committed_authority.as_ref().map(Into::into);
             let Some(mut occupant) = host.muc_occupant_table().get_mut(&key) else {
                 if let Some(target) = &resumed_cluster_target {
-                    compensate_resumed_muc_target(host, target, sm_session_id).await;
+                    suspend_muc_target(host, target, sm_session_id).await;
                 }
                 failures.push(membership.clone());
                 continue;
@@ -453,7 +456,7 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
             {
                 drop(occupant);
                 if let Some(target) = &resumed_cluster_target {
-                    compensate_resumed_muc_target(host, target, sm_session_id).await;
+                    suspend_muc_target(host, target, sm_session_id).await;
                 }
                 failures.push(membership.clone());
                 continue;
@@ -606,7 +609,7 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
             });
         let Some(serializable) = serializable else {
             if let Some(target) = &resumed_cluster_target {
-                compensate_resumed_muc_target(host, target, sm_session_id).await;
+                suspend_muc_target(host, target, sm_session_id).await;
             }
             failures.push(membership.clone());
             continue;
@@ -658,7 +661,7 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
             None => {
                 for actor in &actors {
                     if let Some(target) = &actor.resumed_cluster_target {
-                        compensate_resumed_muc_target(host, target, actor.sm_session_id).await;
+                        suspend_muc_target(host, target, actor.sm_session_id).await;
                     }
                     host.muc_occupant_table()
                         .remove_if(&actor.key, |_, current| {
@@ -685,6 +688,7 @@ pub async fn restore_local_muc_occupants<H: MucResumeHost>(
         failures,
         replay_suffix,
         resume_gate,
+        connection_id,
         actors,
     }
 }
@@ -695,10 +699,8 @@ async fn commit_resume_authority<H: MucResumeHost>(
     connection_id: Uuid,
     sm_session_id: Uuid,
 ) -> Result<ClusterMucOccupancy> {
-    let operation_id = host.muc_time_sources().new_uuid();
-    let committed = host
-        .muc_service()
-        .resume_muc_authority(SmMucResume {
+    let resume = |operation_id| {
+        host.muc_service().resume_muc_authority(SmMucResume {
             operation_id,
             target,
             owner_node_id: host.muc_cluster_node_id(),
@@ -706,7 +708,16 @@ async fn commit_resume_authority<H: MucResumeHost>(
             sm_session_id,
             lease: Duration::from_secs(90),
         })
-        .await?;
+    };
+    let mut operation_id = host.muc_time_sources().new_uuid();
+    let mut committed = resume(operation_id).await?;
+    if committed.is_none() {
+        // A client can be back before the cleanup of its last connection has
+        // suspended the occupancy, which may only be resumed after that.
+        suspend_muc_target(host, target, sm_session_id).await;
+        operation_id = host.muc_time_sources().new_uuid();
+        committed = resume(operation_id).await?;
+    }
     let committed = require_resume_authority(committed)?;
     let route = MucOccupantRoute {
         nick: committed.nick.clone(),
@@ -763,7 +774,7 @@ fn apply_resume_policy(occupant: &mut MucOccupant, authority: &ClusterMucOccupan
     occupant.payload.clone_from(&authority.presence_payload);
 }
 
-pub(crate) async fn compensate_resumed_muc_target<H: MucResumeHost>(
+pub(crate) async fn suspend_muc_target<H: MucResumeHost>(
     host: &H,
     target: &ClusterMucOccupancyTarget,
     sm_session_id: Uuid,
@@ -790,13 +801,13 @@ pub(crate) async fn compensate_resumed_muc_target<H: MucResumeHost>(
                 .await
             {
                 tracing::warn!(?error, %operation_id,
-                    "MUC resume compensation wake failed; PG polling will converge");
+                    "MUC suspension wake failed; PG polling will converge");
             }
         }
         Ok(outcome) => tracing::warn!(?outcome, room_id=%target.room_id,
-            "MUC resume compensation no longer owned the exact PG actor"),
+            "there was no exact PG MUC actor to suspend for a resume"),
         Err(error) => tracing::error!(?error, room_id=%target.room_id,
-            "failed to re-suspend a PG MUC actor after local resume failure"),
+            "failed to suspend a PG MUC actor for a resume"),
     }
 }
 
@@ -833,6 +844,7 @@ pub async fn commit_local_muc_resume<H: MucResumeHost>(
         mut failures,
         replay_suffix: _,
         resume_gate,
+        connection_id,
         actors,
     } = restored;
     let Some(endpoint) = resume_gate else {
@@ -841,11 +853,6 @@ pub async fn commit_local_muc_resume<H: MucResumeHost>(
             failures,
         };
     };
-    let recovery_connection_id = actors
-        .first()
-        .map(|actor| actor.connection_id)
-        .unwrap_or_else(Uuid::nil);
-
     let mut committed = Vec::new();
     let mut failed_actors = Vec::new();
     let mut stale_suspended = Vec::new();
@@ -952,7 +959,7 @@ pub async fn commit_local_muc_resume<H: MucResumeHost>(
     }
     for actor in failed_actors {
         if let Some(target) = actor.resumed_cluster_target {
-            compensate_resumed_muc_target(host, &target, actor.sm_session_id).await;
+            suspend_muc_target(host, &target, actor.sm_session_id).await;
         }
     }
     for (_, expected) in stale_suspended {
@@ -974,18 +981,18 @@ pub async fn commit_local_muc_resume<H: MucResumeHost>(
     }
     if !published
         && !host
-            .mark_suspended_muc_durable(vec![Arc::clone(&endpoint)])
+            .mark_suspended_muc_durable(connection_id, vec![Arc::clone(&endpoint)])
             .await
     {
         let queued = host.enqueue_sm_promote_recovery(
-            recovery_connection_id,
+            connection_id,
             endpoint.sm_session_id,
             vec![Arc::clone(&endpoint)],
             capacity,
         );
         if !queued {
             host.sm_memory_governor().mark_invariant_failure();
-            seal_suspended_muc_buffer(&endpoint).await;
+            seal_suspended_muc_buffer(&endpoint, connection_id).await;
             let _ = host
                 .revoke_sm_session_with_teardown(endpoint.sm_session_id)
                 .await;
@@ -1022,7 +1029,7 @@ pub async fn abort_local_muc_resume<H: MucResumeHost>(
 
     for actor in &restored.actors {
         if let Some(target) = &actor.resumed_cluster_target {
-            compensate_resumed_muc_target(host, target, actor.sm_session_id).await;
+            suspend_muc_target(host, target, actor.sm_session_id).await;
         }
         let suspended = host
             .muc_occupant_table()

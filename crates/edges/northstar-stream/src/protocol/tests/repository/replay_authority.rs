@@ -7,6 +7,7 @@ impl ReplayAuthorityRepository for UnusedRepository {
         &self,
         session: &ReplaySession,
         authority: ReplayPageAuthority<'_>,
+        _: uuid::Uuid,
         bind2: bool,
         ttl: i64,
     ) -> Result<AuthorizedReplayClaim> {

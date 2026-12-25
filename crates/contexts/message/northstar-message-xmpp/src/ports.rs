@@ -59,7 +59,12 @@ impl MessageOutcome for Action {
 
 /// The node as the message pipeline sees it.
 pub trait MessageHost:
-    DirectMessageRoutePort<Session = OnlineSession> + CarbonDeliveryPort + Send + Sync + 'static
+    DirectMessageRoutePort<Session = OnlineSession>
+    + CarbonDeliveryPort
+    + northstar_stream::away_streams::AwayStreams
+    + Send
+    + Sync
+    + 'static
 {
     type Messages: MessageRepository;
     type Admissions: MessageAdmissionRepository;
@@ -91,6 +96,9 @@ pub trait MessageHost:
         &self,
         recipient_id: Uuid,
     ) -> impl Future<Output = Result<()>> + Send;
+    /// A message for `to` was committed to the offline queue of a local account because no resource
+    /// took it. Offers it to a resource that has become available since the sender looked for one.
+    fn offer_stored_message(&self, recipient_id: Uuid, to: &str);
     #[allow(clippy::too_many_arguments)]
     fn direct_muc_invite_cluster_authority(
         &self,
@@ -111,7 +119,9 @@ pub trait MessageHost:
 
 /// The node as federated message delivery (an S2S inbound `<message/>`) sees it.
 pub trait FederatedMessageHost:
-    MessageHost + OnlineRoutePort<Session = OnlineSession, Item = OutboundItem>
+    MessageHost
+    + OnlineRoutePort<Session = OnlineSession, Item = OutboundItem>
+    + northstar_stream::suspended_resource::SuspendedResourceHost
 {
     /// The local sessions of `jid`: every resource of a bare JID, the one resource of a full JID.
     fn session_entries_for(&self, jid: &str) -> Vec<(String, OnlineSession)>;

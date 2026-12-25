@@ -40,20 +40,22 @@ impl ServerNode {
 impl SessionCleanupSm {
     pub(crate) async fn snapshot_suspended_muc_for_disconnect(
         &self,
+        connection_id: Uuid,
         endpoints: &[Arc<SuspendedMucEndpoint>],
         snapshot: &mut SmSessionSnapshot,
     ) -> Result<()> {
         self.suspension
-            .snapshot_suspended_muc_for_disconnect(endpoints, snapshot)
+            .snapshot_suspended_muc_for_disconnect(connection_id, endpoints, snapshot)
             .await
     }
 
     pub(crate) async fn seal_suspended_muc_endpoints(
         &self,
+        connection_id: Uuid,
         endpoints: &[Arc<SuspendedMucEndpoint>],
     ) {
         self.suspension
-            .seal_suspended_muc_endpoints(endpoints)
+            .seal_suspended_muc_endpoints(connection_id, endpoints)
             .await;
     }
 
@@ -85,9 +87,12 @@ impl SessionCleanupSm {
 
     pub(crate) async fn mark_suspended_muc_durable(
         &self,
+        connection_id: Uuid,
         endpoints: Vec<Arc<SuspendedMucEndpoint>>,
     ) -> bool {
-        self.suspension.mark_suspended_muc_durable(endpoints).await
+        self.suspension
+            .mark_suspended_muc_durable(connection_id, endpoints)
+            .await
     }
 
     pub(crate) fn queue_promotion(

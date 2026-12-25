@@ -1,14 +1,23 @@
-//! Expire abandoned locked rooms through one committed database use case.
+//! Expire rooms that nobody configured or that everybody left, each through a
+//! committed database use case.
 
 use crate::muc_service::CommittedRoomRetirement;
 use anyhow::Result;
-use std::future::Future;
+use std::{future::Future, time::Duration};
 
 pub trait LockedMucExpiryRepository: Send + Sync {
     /// Return exact retirements only after the tombstones and terminal outbox
     /// records have committed together.
     fn expire_locked_rooms(
         &self,
+        limit: i64,
+    ) -> impl Future<Output = Result<Vec<CommittedRoomRetirement>>> + Send;
+
+    /// End the temporary rooms that nobody has been in for `idle`. The last
+    /// occupant to leave ends such a room; one whose lease ran out does not.
+    fn expire_abandoned_rooms(
+        &self,
+        idle: Duration,
         limit: i64,
     ) -> impl Future<Output = Result<Vec<CommittedRoomRetirement>>> + Send;
 }
@@ -25,6 +34,14 @@ impl<R: LockedMucExpiryRepository> LockedMucExpiryService<R> {
 
     pub async fn expire_locked_rooms(&self, limit: i64) -> Result<Vec<CommittedRoomRetirement>> {
         self.repository.expire_locked_rooms(limit).await
+    }
+
+    pub async fn expire_abandoned_rooms(
+        &self,
+        idle: Duration,
+        limit: i64,
+    ) -> Result<Vec<CommittedRoomRetirement>> {
+        self.repository.expire_abandoned_rooms(idle, limit).await
     }
 }
 
@@ -44,6 +61,14 @@ mod tests {
         async fn expire_locked_rooms(&self, limit: i64) -> Result<Vec<CommittedRoomRetirement>> {
             self.limits.lock().unwrap().push(limit);
             self.result.lock().unwrap().take().unwrap()
+        }
+
+        async fn expire_abandoned_rooms(
+            &self,
+            _: Duration,
+            _: i64,
+        ) -> Result<Vec<CommittedRoomRetirement>> {
+            unreachable!("only locked rooms expire here")
         }
     }
 

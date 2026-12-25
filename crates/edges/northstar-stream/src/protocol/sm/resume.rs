@@ -342,6 +342,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     sender: self.outbound.clone(),
                     available: Arc::clone(&available),
                     availability_generation: Arc::clone(&self.presence.availability_generation),
+                    available_since: self.presence.available_since.clone(),
                     post_actions: self.post_actions.clone(),
                     recovery_replay_inflight_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                     recovery_replay_completed_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
@@ -539,7 +540,7 @@ impl<H: SessionHost> ProtocolSession<H> {
 
         let paused_muc = self
             .host
-            .pause_suspended_muc_delivery(claim.session_id)
+            .pause_suspended_muc_delivery(claim.session_id, self.connection_id)
             .await;
         let credential_attempt = self.prepare_credential_attempt(
             northstar_auth_application::authentication::publication::CredentialKind::Resume,
@@ -584,7 +585,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     .await;
                 if !self
                     .host
-                    .mark_suspended_muc_durable(paused_muc.clone())
+                    .mark_suspended_muc_durable(self.connection_id, paused_muc.clone())
                     .await
                 {
                     let queued = self.host.enqueue_sm_promote_recovery(
@@ -617,7 +618,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                     .await;
                 if !self
                     .host
-                    .mark_suspended_muc_durable(paused_muc.clone())
+                    .mark_suspended_muc_durable(self.connection_id, paused_muc.clone())
                     .await
                 {
                     let queued = self.host.enqueue_sm_promote_recovery(
@@ -648,7 +649,12 @@ impl<H: SessionHost> ProtocolSession<H> {
         let exact_base_bytes = remaining.iter().map(|entry| entry.stanza.len()).sum();
         let muc_resume_ready = self
             .host
-            .begin_suspended_muc_resume(&paused_muc, remaining.len(), exact_base_bytes)
+            .begin_suspended_muc_resume(
+                &paused_muc,
+                &claim_capacity,
+                remaining.len(),
+                exact_base_bytes,
+            )
             .await;
         let route_is_current = self.host.staged_session_is_current(
             &key,
@@ -704,7 +710,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 Ok(true) => {
                     if !self
                         .host
-                        .mark_suspended_muc_durable(paused_muc.clone())
+                        .mark_suspended_muc_durable(self.connection_id, paused_muc.clone())
                         .await
                     {
                         let queued = self.host.enqueue_sm_promote_recovery(
@@ -723,10 +729,14 @@ impl<H: SessionHost> ProtocolSession<H> {
                     }
                 }
                 Ok(false) => {
-                    self.host.seal_suspended_muc_endpoints(&paused_muc).await;
+                    self.host
+                        .seal_suspended_muc_endpoints(self.connection_id, &paused_muc)
+                        .await;
                 }
                 Err(error) => {
-                    self.host.seal_suspended_muc_endpoints(&paused_muc).await;
+                    self.host
+                        .seal_suspended_muc_endpoints(self.connection_id, &paused_muc)
+                        .await;
                     let queued = self.host.enqueue_sm_suspension_recovery(
                         northstar_session_application::SessionCleanupAccount {
                             user_id: current_user.id,

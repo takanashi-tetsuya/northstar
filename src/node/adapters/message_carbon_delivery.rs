@@ -8,6 +8,7 @@ use northstar_message_application::message_carbons::{
 use northstar_message_application::messaging::ExactMessageRoute;
 use northstar_message_xmpp::ports::MessageHost;
 use northstar_roster_application::privacy::PrivacyStanzaKind;
+use northstar_stream::away_streams::{AwayQuery, AwayStreams};
 use northstar_xmpp_types::jid::CanonicalJid;
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
@@ -137,6 +138,51 @@ impl CarbonDeliveryPort for ServerNode {
                         &telemetry,
                     )
                     .await
+            }
+        }
+    }
+
+    async fn deliver_away(&self, request: CarbonFanout<'_>, peer: &str, connections: &[Uuid]) {
+        let CarbonExclusions { origin, primary } = request.exclusions;
+        let excluded: Vec<_> = [origin, primary]
+            .into_iter()
+            .flatten()
+            .map(|excluded| {
+                northstar_xmpp_types::jid::canonical_session_key(excluded.jid())
+                    .unwrap_or_else(|_| excluded.jid().to_owned())
+            })
+            .collect();
+        let excluded: Vec<_> = excluded.iter().map(String::as_str).collect();
+        let streams = self
+            .away_streams(AwayQuery {
+                accounts: &[request.bare],
+                known_connections: connections,
+                known_resources: &excluded,
+                ..AwayQuery::default()
+            })
+            .await;
+        for stream in streams {
+            if !stream.carbons
+                || request
+                    .muc_scope
+                    .is_some_and(|(room, nick)| !stream.joined_muc_as(room, nick))
+                || !self
+                    .away_stream_admits(&stream, peer, PrivacyStanzaKind::Message)
+                    .await
+            {
+                continue;
+            }
+            let Some(carbon) = self.wrap(
+                request.direction,
+                request.bare,
+                &stream.full_jid,
+                request.forwarded,
+            ) else {
+                self.delivery_failed();
+                return;
+            };
+            if !self.hand_to_away_stream(stream.stanza(peer, &carbon)).await {
+                self.delivery_failed();
             }
         }
     }

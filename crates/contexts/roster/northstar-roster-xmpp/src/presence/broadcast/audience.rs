@@ -1,6 +1,7 @@
 use super::super::availability::remove_directed_presence_for_bare;
 use super::super::PresenceSession;
 use super::initial::{probe_initial_contact, resend_pending_subscription};
+use crate::away_presence::away_recipients;
 use crate::exact_presence::{ExactPresenceHost, PresenceEffect};
 use anyhow::Result;
 use northstar_roster_application::probe_decision::{
@@ -9,6 +10,7 @@ use northstar_roster_application::probe_decision::{
 use northstar_roster_core::RosterActor;
 use northstar_xml_builder::rewrite::set_to;
 use northstar_xmpp_types::jid::CanonicalJid;
+use northstar_xmpp_types::jid_text::bare_jid;
 use std::ops::ControlFlow;
 
 pub(super) async fn read_broadcast_roster<S: PresenceSession>(
@@ -35,6 +37,7 @@ pub(super) async fn read_broadcast_roster<S: PresenceSession>(
             routes,
         });
     }
+    add_suspended_recipients(host, &mut candidates, &actor.full_jid).await;
     session
         .presence_service()
         .read_broadcast_facts(BroadcastQuery {
@@ -44,6 +47,29 @@ pub(super) async fn read_broadcast_roster<S: PresenceSession>(
             candidates: &candidates,
         })
         .await
+}
+
+/// A contact whose stream is suspended does not ask again who is there.
+async fn add_suspended_recipients(
+    host: &impl ExactPresenceHost,
+    candidates: &mut [BroadcastCandidate],
+    source: &str,
+) {
+    let contacts: Vec<_> = candidates
+        .iter()
+        .filter(|candidate| candidate.account.is_some())
+        .map(|candidate| candidate.jid.as_str())
+        .collect();
+    let known = candidates.iter().flat_map(|candidate| &candidate.routes);
+    for route in away_recipients(host, &contacts, known, source, true).await {
+        let account = bare_jid(&route.exact.full_jid);
+        if let Some(candidate) = candidates
+            .iter_mut()
+            .find(|candidate| candidate.jid == account)
+        {
+            candidate.routes.push(route);
+        }
+    }
 }
 
 pub(super) async fn broadcast_audience<S: PresenceSession>(

@@ -317,10 +317,16 @@ cargo test --locked --offline -p northstar-db-it \
   room::muc_lifecycle_effects::expiry_effects_do_not_touch_a_replacement_room \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::muc_lifecycle_effects::an_occupant_that_came_back_has_not_departed \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc_lifecycle_effects::owner_cancel_returns_the_cancelled_incarnation_only \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
   room::muc_lifecycle_effects::temporary_room_cleanup_deletes_only_the_departed_incarnation \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
+  room::muc_lifecycle_effects::a_temporary_room_that_nobody_comes_back_to_ends \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
   room::muc_lifecycle_effects::idle_locked_room_expiry_is_unchanged \

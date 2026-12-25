@@ -47,7 +47,8 @@ const STRANGERS: Limit = Limit {
     bytes: 8 * MIB,
 };
 /// The part of it for those of one domain, so that one hostile server leaves
-/// room for the first message of somebody else.
+/// room for the first message of somebody else. Whoever has several domains
+/// has several parts.
 const STRANGERS_FROM_ONE_DOMAIN: Limit = Limit {
     messages: 150,
     bytes: 6 * MIB,

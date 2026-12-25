@@ -561,6 +561,12 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which gives strangers a part of the offline queue, charges deliveries to the
   subscriber that caused them and drops one old signature; reconcile exact
   grants right after it and upgrade every node together.
+- [ ] Apply [migration `0267`](../migrations/0267_stranger_share_corrections.sql),
+  which corrects two functions of `0266`. Grants do not change.
+- [ ] Apply [migration `0268`](../migrations/0268_replaced_and_suspended_streams.sql),
+  which replaces two functions and adds `northstar_sm_queue_append_resource` and
+  `northstar_sm_account_streams` for the runtime role; reconcile exact grants
+  right after it. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

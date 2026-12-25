@@ -2,7 +2,9 @@ pub use crate::listener::FederatedPresenceOwner;
 use crate::{ClusterControlOutcome, ClusterManager, ExactControl, ExactControlKind};
 use anyhow::Result;
 use northstar_roster_application::presence::PresenceRepository;
-use northstar_roster_application::probe_decision::{PresenceRoute, ProbeQuery, ProbeStatus};
+use northstar_roster_application::probe_decision::{
+    PresenceHandoff, PresenceRoute, ProbeQuery, ProbeStatus,
+};
 use northstar_roster_core::PresenceAccount;
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -61,7 +63,7 @@ impl ClusterManager {
         account: &PresenceAccount,
         request: FederatedPresenceRequest<'_>,
         routes: &[PresenceRoute],
-    ) -> Result<Option<ProbeStatus>> {
+    ) -> Result<PresenceHandoff> {
         let probe = request.kind == ExactControlKind::ProbeResponse;
         let mut nodes = BTreeMap::<_, BTreeMap<_, _>>::new();
         for route in routes {
@@ -89,19 +91,23 @@ impl ClusterManager {
                     explicit: true,
                 })
                 .await?;
-            return Ok(Some(decision.status()));
+            return Ok(PresenceHandoff {
+                status: Some(decision.status()),
+                missed: Vec::new(),
+            });
         }
 
         let mut status: Option<ProbeStatus> = None;
+        let mut missed = Vec::new();
         let mut failure = None;
         for (node, routes) in nodes {
             let control = request.control(account, routes);
             let result = match node {
                 Some(node) => self.send_federated_presence(node, request, &control).await,
-                None => owner
-                    .deliver(request, &control)
-                    .await
-                    .map(|delivery| delivery.status),
+                None => owner.deliver(request, &control).await.map(|delivery| {
+                    missed = delivery.missed;
+                    delivery.status
+                }),
             };
             match result {
                 Ok(Some(next)) => status = Some(status.map_or(next, |prior| prior.combine(next))),
@@ -118,10 +124,11 @@ impl ClusterManager {
             }
         }
         // A silent owner can reflect a block committed during the fan-out.
+        let handed_off = PresenceHandoff { status, missed };
         if status == Some(ProbeStatus::Silent) {
-            return Ok(status);
+            return Ok(handed_off);
         }
-        failure.map_or(Ok(status), Err)
+        failure.map_or(Ok(handed_off), Err)
     }
 
     async fn send_federated_presence(

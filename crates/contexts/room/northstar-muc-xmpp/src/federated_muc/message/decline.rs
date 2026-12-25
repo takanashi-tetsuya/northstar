@@ -175,6 +175,7 @@ pub(super) async fn handle_invitation_decline<S: MucHost>(
                 if outcome == OfflineStoreOutcome::RecipientUnavailable {
                     return Ok(MessageStep::Done(None));
                 }
+                state.offer_stored_message(recipient.id, &target_raw);
                 if let Err(error) = state.dispatch_push_notification(recipient.id).await {
                     tracing::warn!(?error, recipient_id = %recipient.id, %room_jid, "accepted federated offline MUC invitation decline could not trigger push notification");
                 }

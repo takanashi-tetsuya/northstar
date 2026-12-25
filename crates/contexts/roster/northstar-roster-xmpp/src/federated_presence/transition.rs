@@ -1,5 +1,7 @@
+use super::ordinary::connections;
 use super::render::subscription_reply;
 use super::replay::{send_current_presence_to_remote, send_unavailable_presence_to_remote};
+use crate::away_presence::offer_presence;
 use crate::{
     FederatedPresenceEffect, FederatedPresenceHandoff, FederatedPresenceHost,
     FederatedPresenceOwnerHost,
@@ -163,9 +165,17 @@ pub(super) async fn forward_committed_subscription(
         },
         ..handoff
     };
-    state
+    let handed_off = state
         .handoff_federated_presence(recipient, handoff, routes)
         .await?;
+    offer_presence(
+        state,
+        handoff.target,
+        &connections(routes, &handed_off.missed),
+        handoff.sender,
+        handoff.stanza,
+    )
+    .await;
     Ok(())
 }
 

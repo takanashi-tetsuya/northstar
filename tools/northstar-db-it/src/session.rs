@@ -13,3 +13,4 @@ mod roster_reconcile;
 mod sm_queue_capabilities;
 mod sm_receipts;
 mod sm_service;
+mod waiting_messages;

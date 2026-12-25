@@ -103,6 +103,13 @@ pub trait StreamSession: Send {
     /// it closes the stream with `connection-timeout`.
     fn take_checkpoint_reply(&mut self) -> Option<Action>;
 
+    /// Takes over what the transport has not read from its queue, right before
+    /// [`StreamSession::finalize`]: the client of a suspended stream still gets it.
+    fn keep_unsent(
+        &mut self,
+        queue: &mut tokio::sync::mpsc::Receiver<OutboundItem>,
+    ) -> impl Future<Output = ()> + Send;
+
     /// Releases the session's routes and runs its cleanup; the transport only awaits it.
     fn finalize(&mut self) -> impl Future<Output = ()> + Send;
 }

@@ -51,13 +51,21 @@ pub trait PrivateXmlSession: Sync {
         node: &str,
         event: &str,
         audience: &PepAudienceSnapshot,
+        suspended: &[String],
     ) -> anyhow::Result<Vec<(String, String)>>;
+    /// The suspended resources of `owner` that want `node`.
+    fn private_pep_suspended_resources(
+        &self,
+        owner: &PubSubAccount,
+        node: &str,
+    ) -> impl std::future::Future<Output = Vec<String>> + Send;
 }
 
 struct LegacyBookmarkOutboxFactory<'a, S> {
     session: &'a S,
     ids: &'a PubSubTimeSources,
     publisher_full_jid: Option<&'a str>,
+    suspended: Vec<String>,
 }
 
 impl<S: PrivateXmlSession> PepOutboxFactory for LegacyBookmarkOutboxFactory<'_, S> {
@@ -82,6 +90,7 @@ impl<S: PrivateXmlSession> PepOutboxFactory for LegacyBookmarkOutboxFactory<'_, 
             BOOKMARKS2,
             &event,
             audience,
+            &self.suspended,
         )
     }
 }
@@ -238,6 +247,9 @@ pub async fn private_set<S: PrivateXmlSession>(
             session,
             ids: service.time_sources(),
             publisher_full_jid: session.private_full_jid(),
+            suspended: session
+                .private_pep_suspended_resources(&user, BOOKMARKS2)
+                .await,
         };
         match service
             .commit_legacy_bookmarks(

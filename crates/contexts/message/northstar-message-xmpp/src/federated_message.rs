@@ -1,5 +1,6 @@
 //! Delivery of federated `<message/>` stanzas: an S2S inbound message to a local account.
 
+use crate::away_message::{offer_to_suspended, only_for_its_resource, OfferedMessage};
 use crate::messaging::archive_admission::archive_candidate;
 use crate::ports::FederatedMessageHost;
 use anyhow::Result;
@@ -16,17 +17,21 @@ use northstar_message_core::processing_policy::{
 };
 use northstar_message_core::retraction::{personal_retraction_command, InvalidPersonalRetraction};
 use northstar_message_core::validation::strip_untrusted_direct_delays;
+use northstar_stream::local_routes::session::OnlineSession;
+use northstar_stream::suspended_resource::{ResourceHandoff, ResourceStanza, UnroutedStanza};
 use northstar_xep_0359::{add_stanza_id, strip_stanza_ids_by_domain};
 use northstar_xml_builder::message_policy::encrypted_archive_stanza;
 use northstar_xml_builder::stanza::{is_encrypted, StanzaErrorCondition, StanzaErrorType};
 use northstar_xmpp_types::jid::{prepare_domainpart, CanonicalJid};
 use std::ops::ControlFlow;
 use std::sync::atomic::Ordering;
+use uuid::Uuid;
 
 use self::degraded::{
     degraded_inbound_direct_eligible, degraded_inbound_privacy_uses_default, inbound_live_effect,
     InboundLiveEffect,
 };
+use self::recipient_policy::Refusal;
 use self::route_port::FederatedDirectRoute;
 
 pub mod allowance;
@@ -160,33 +165,6 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
             StanzaErrorCondition::BadRequest,
         ));
     }
-    let recipient_policy::RecipientPolicy {
-        privacy_selections,
-        remote_route_exists,
-    } = match recipient_policy::select(
-        state,
-        root,
-        from,
-        to,
-        &recipient,
-        message_type,
-        bare_target,
-        degraded_spool_eligible,
-    )
-    .await?
-    {
-        ControlFlow::Continue(policy) => policy,
-        ControlFlow::Break(action) => return Ok(action),
-    };
-    if origin == InboundMessageOrigin::Peer
-        && !allowance::admits(state, root, raw.len(), &from_jid, to, recipient.id).await?
-    {
-        return Ok(inbound_message_error(
-            root,
-            StanzaErrorType::Wait,
-            StanzaErrorCondition::ResourceConstraint,
-        ));
-    }
     let stable_id = state.message_events().new_stanza_id();
     let recipient_by = format!("{}@{}", recipient.username, state.local_domain());
     let authoritative_raw = strip_stanza_ids_by_domain(
@@ -194,6 +172,62 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
         state.local_domain(),
     );
     let annotated = add_stanza_id(&authoritative_raw, &recipient_by, stable_id);
+    let direct_delivery_mode = effects.into();
+    let waits = !bare_target && only_for_its_resource(message_type, direct_delivery_mode);
+    let room = (message_type == "groupchat").then(|| from_jid.bare());
+    let mut handoff = ResourceHandoff::new(ResourceStanza {
+        account_id: recipient.id,
+        full_jid: to,
+        sender: from,
+        room: room.as_deref(),
+        stanza: &annotated,
+        screened: false,
+    });
+    let mut admitted = origin != InboundMessageOrigin::Peer;
+    let recipient_policy::RecipientPolicy {
+        privacy_selections,
+        remote_route_exists,
+    } = loop {
+        let selected = recipient_policy::select(
+            state,
+            root,
+            from,
+            to,
+            &recipient,
+            message_type,
+            bare_target,
+            degraded_spool_eligible,
+        )
+        .await?;
+        let no_resource = match selected {
+            ControlFlow::Break(Refusal::Final(answer)) => return Ok(answer),
+            ControlFlow::Break(Refusal::NoResource(answer)) if !waits => return Ok(answer),
+            ControlFlow::Break(Refusal::NoResource(answer)) => Err(answer),
+            ControlFlow::Continue(policy) => Ok(policy),
+        };
+        if !admitted
+            && !allowance::admits(state, root, raw.len(), &from_jid, to, recipient.id).await?
+        {
+            return Ok(inbound_message_error(
+                root,
+                StanzaErrorType::Wait,
+                StanzaErrorCondition::ResourceConstraint,
+            ));
+        }
+        admitted = true;
+        let answer = match no_resource {
+            Ok(policy) => break policy,
+            Err(answer) => answer,
+        };
+        match handoff.unrouted(state).await {
+            UnroutedStanza::Kept => {
+                state.record_s2s_message_routed();
+                return Ok(None);
+            }
+            UnroutedStanza::Refused => return Ok(answer),
+            UnroutedStanza::RouteAgain => {}
+        }
+    };
     let encrypted = is_encrypted(root);
     // A receipt or a read marker holds no content, so with a `store` hint it may wait for a recipient who is offline.
     let durable_content_allowed = encrypted
@@ -236,7 +270,6 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
     let mut history_committed = false;
     let mut durable_c2s_delivery = None;
     let mut live_claim_id = None;
-    let direct_delivery_mode = effects.into();
     let commit_policy = northstar_message_core::DirectMessagePolicy {
         from: &canonical_from,
         to,
@@ -294,42 +327,22 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
             ));
         }
     }
-    let mut targets = state.session_entries_for(to);
-    if bare_target {
-        targets.retain(|(_, session)| {
-            session.available.load(Ordering::Relaxed)
-                && session.priority.load(Ordering::Relaxed) >= 0
-        });
-        if message_type != "headline" {
-            targets.sort_by(|(left_jid, left), (right_jid, right)| {
-                right
-                    .priority
-                    .load(Ordering::Relaxed)
-                    .cmp(&left.priority.load(Ordering::Relaxed))
-                    .then_with(|| left_jid.cmp(right_jid))
-            });
-        }
-    }
-    let mut allowed_targets = Vec::with_capacity(targets.len());
-    for target in targets {
-        match FullJidFallbackPort::privacy_allows_fallback(state, &target.1, from).await {
-            Ok(true) => allowed_targets.push(target),
-            Ok(false) => {}
-            Err(error) if durable_c2s_delivery.is_some() => {
-                state.record_s2s_post_accept_failure();
-                tracing::warn!(?error, recipient_id = %recipient.id,
-                    "privacy policy failed closed after durable S2S admission");
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    let targets = allowed_targets;
+    let mut targets = approved_targets(
+        state,
+        from,
+        to,
+        bare_target,
+        message_type,
+        recipient.id,
+        durable_c2s_delivery.is_some(),
+    )
+    .await?;
     if let ControlFlow::Break(action) = retraction::apply(
         state,
         root,
         personal_retraction_command.as_ref(),
         bare_target,
-        &targets,
+        &targets.approved,
         remote_route_exists,
         message_type,
         &annotated,
@@ -364,29 +377,56 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
     } else {
         None
     };
-    let outcome = DirectMessageRouter::route_federated(
-        &FederatedDirectRoute(state),
-        DirectRouteRequest {
-            message_type,
-            target: if bare_target {
-                DirectRouteTarget::Bare(to)
-            } else {
-                DirectRouteTarget::Full {
-                    jid: to,
-                    bare: &recipient_by,
-                }
+    let target = if bare_target {
+        DirectRouteTarget::Bare(to)
+    } else {
+        DirectRouteTarget::Full {
+            jid: to,
+            bare: &recipient_by,
+        }
+    };
+    let outcome = loop {
+        let outcome = DirectMessageRouter::route_federated(
+            &FederatedDirectRoute(state),
+            DirectRouteRequest {
+                message_type,
+                target,
+                sender: from,
+                recipient_id: recipient.id,
+                stanza: &annotated,
+                delivery,
+                approved_targets: &targets.approved,
+                enforce_direct_health: true,
             },
-            sender: from,
-            recipient_id: recipient.id,
-            stanza: &annotated,
-            delivery,
-            approved_targets: &targets,
-            enforce_direct_health: true,
-        },
-        history_committed,
-    )
-    .await?;
-    let (delivered, delivered_key) = match outcome {
+            history_committed,
+        )
+        .await?;
+        // An error that reaches nobody is dropped.
+        let unrouted = matches!(
+            outcome,
+            DirectRouteOutcome::Unrouted
+                | DirectRouteOutcome::Dropped
+                | DirectRouteOutcome::Rejected(DirectRouteRejection::NoMatchingResource)
+        );
+        // Its connection may have ended since the policy was selected. Yet a
+        // connected resource that may not have the message has not lost it.
+        if !(waits && unrouted) || targets.refused() {
+            break outcome;
+        }
+        match handoff.unrouted(state).await {
+            UnroutedStanza::Kept => {
+                state.record_s2s_message_routed();
+                return Ok(None);
+            }
+            UnroutedStanza::Refused => break outcome,
+            UnroutedStanza::RouteAgain => {
+                targets =
+                    approved_targets(state, from, to, false, message_type, recipient.id, false)
+                        .await?;
+            }
+        }
+    };
+    let (mut delivered, delivered_key) = match outcome {
         DirectRouteOutcome::Routed { accepted_full_jid } => (true, accepted_full_jid),
         DirectRouteOutcome::Unrouted => (false, None),
         DirectRouteOutcome::AcceptedForRecovery { stage, reason } => {
@@ -412,6 +452,18 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
             ));
         }
     };
+    delivered |= offer_to_suspended(
+        state,
+        OfferedMessage {
+            root,
+            from,
+            to,
+            stanza: &annotated,
+            delivered,
+            accepted_full_jid: delivered_key.as_deref(),
+        },
+    )
+    .await;
 
     continuation::finish(
         state,
@@ -436,6 +488,64 @@ pub async fn route_inbound_message<H: FederatedMessageHost>(
         encrypted,
     )
     .await
+}
+
+struct Targets {
+    /// Whether the address has a connected resource on this node at all.
+    connected: bool,
+    /// Those that may get the message now, the preferred first.
+    approved: Vec<(String, OnlineSession)>,
+}
+
+impl Targets {
+    fn refused(&self) -> bool {
+        self.connected && self.approved.is_empty()
+    }
+}
+
+async fn approved_targets<H: FederatedMessageHost>(
+    state: &H,
+    from: &str,
+    to: &str,
+    bare_target: bool,
+    message_type: &str,
+    recipient_id: Uuid,
+    stored: bool,
+) -> Result<Targets> {
+    let mut targets = state.session_entries_for(to);
+    let connected = !targets.is_empty();
+    if bare_target {
+        targets.retain(|(_, session)| {
+            session.available.load(Ordering::Relaxed)
+                && session.priority.load(Ordering::Relaxed) >= 0
+        });
+        if message_type != "headline" {
+            targets.sort_by(|(left_jid, left), (right_jid, right)| {
+                right
+                    .priority
+                    .load(Ordering::Relaxed)
+                    .cmp(&left.priority.load(Ordering::Relaxed))
+                    .then_with(|| left_jid.cmp(right_jid))
+            });
+        }
+    }
+    let mut approved = Vec::with_capacity(targets.len());
+    for target in targets {
+        match FullJidFallbackPort::privacy_allows_fallback(state, &target.1, from).await {
+            Ok(true) => approved.push(target),
+            Ok(false) => {}
+            Err(error) if stored => {
+                state.record_s2s_post_accept_failure();
+                tracing::warn!(?error, %recipient_id,
+                    "privacy policy failed closed after durable S2S admission");
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Targets {
+        connected,
+        approved,
+    })
 }
 
 /// Select a single XEP-0359 identity asserted by the exact domain

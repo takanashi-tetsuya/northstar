@@ -293,6 +293,9 @@ pub(in crate::muc::message) async fn deliver<S: MucSession>(
         if offline_outcome == OfflineStoreOutcome::RecipientUnavailable {
             return Ok(Some(MucAction::None));
         }
+        session
+            .host()
+            .offer_stored_message(recipient.id, &invitee_jid);
     }
     if !delivered
         && temporary_storage

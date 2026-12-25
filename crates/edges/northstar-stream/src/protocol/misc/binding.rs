@@ -3,16 +3,22 @@
 use super::super::{Action, ProtocolSession, SessionHost};
 use anyhow::Result;
 use northstar_session_application::sm::{BindingFinalizationOutcome, BindingReservationOutcome};
+use northstar_session_application::sm_teardown::ReplacedResource;
 use northstar_xml_builder::stanza::{child_text, iq_error, iq_result};
 use northstar_xml_builder::XmlElement;
 use roxmltree::Node;
-use std::sync::{atomic::AtomicBool, atomic::AtomicU64, Arc};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc,
+};
 
 /// How long a login waits for its account's earlier connection with the same
 /// resource to save its state and go. It stays below the time limit of one
 /// request.
 const REPLACED_CONNECTION_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 const REPLACED_CONNECTION_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// How long the first presence waits until the replaced stream has ended.
+const REPLACED_STREAM_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ResourceBindingFailure {
@@ -201,6 +207,7 @@ impl<H: SessionHost> ProtocolSession<H> {
                 sender: self.outbound.clone(),
                 available: Arc::clone(&available),
                 availability_generation: Arc::clone(&self.presence.availability_generation),
+                available_since: self.presence.available_since.clone(),
                 post_actions: self.post_actions.clone(),
                 recovery_replay_inflight_epoch: Arc::new(AtomicU64::new(0)),
                 recovery_replay_completed_epoch: Arc::new(AtomicU64::new(0)),
@@ -390,5 +397,30 @@ impl<H: SessionHost> ProtocolSession<H> {
         // here: Bind2 may create the replacement SM row before publication.
         self.issue_stream_credential_after_binding().await;
         Ok(Ok((jid, issued_fast)))
+    }
+
+    /// A client that started again without resuming its stream has the same
+    /// resource. End the old stream before this one becomes available:
+    /// contacts and rooms see it leave first, and its messages join the
+    /// offline queue that this resource is about to receive.
+    pub async fn finish_replaced_streams(&self, full_jid: &str) {
+        let (Some(user), Some(available)) = (&self.authenticated, &self.available) else {
+            return;
+        };
+        if available.load(Ordering::Acquire) {
+            return;
+        }
+        let finish = self.host.finish_replaced_sm_sessions(ReplacedResource {
+            user_id: user.id,
+            full_jid,
+            connection_id: self.connection_id,
+        });
+        match tokio::time::timeout(REPLACED_STREAM_WAIT, finish).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(?error, %full_jid, "a replaced stream remains until it expires");
+            }
+            Err(_) => tracing::warn!(%full_jid, "a replaced stream remains until it expires"),
+        }
     }
 }

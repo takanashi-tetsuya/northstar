@@ -139,6 +139,7 @@ impl Fixture {
                     active_privacy_list: active,
                     is_current: &|| true,
                 },
+                Uuid::new_v4(),
                 bind2,
             )
             .await

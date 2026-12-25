@@ -12,6 +12,7 @@ fn pep_audience_messages_use_sequential_ids_in_recipient_order() {
     const PUBLISHER: &str = "owner@example.test/Phone";
     const CONTACT: &str = "contact@example.test";
     const CONTACT_RESOURCE: &str = "contact@example.test/Desk";
+    const SUSPENDED: &str = "owner@example.test/Tablet";
     const EXPLICIT: &str = "reader@remote.test/Desk";
     const EVENT: &str = "<items node='news'><item id='one'/></items>";
     const REPLY_TO: &str = "<addresses xmlns='http://jabber.org/protocol/address'>\
@@ -36,6 +37,10 @@ fn pep_audience_messages_use_sequential_ids_in_recipient_order() {
         fn pep_interested_resources(&self, _bare_jid: &str, _node: &str) -> Vec<String> {
             panic!("all explicit recipients already have a resource");
         }
+
+        async fn pep_suspended_resources_wanting(&self, _: &str, _: &str) -> Vec<String> {
+            panic!("the caller has asked for them");
+        }
     }
 
     let ids = PubSubTimeSources::new(
@@ -47,12 +52,18 @@ fn pep_audience_messages_use_sequential_ids_in_recipient_order() {
         roster_jids: vec![CONTACT.to_owned()],
         explicit_jids: vec![CONTACT_RESOURCE.to_owned(), EXPLICIT.to_owned()],
     };
-    let messages =
-        pep_audience_messages(&Routing, &ids, Some(PUBLISHER), "news", EVENT, &audience).unwrap();
+    // One of them has resumed since they were read, and one is no resource of the owner.
+    let suspended = [PUBLISHER, SUSPENDED, EXPLICIT].map(str::to_owned);
+    let publisher = Some(PUBLISHER);
+    let messages = pep_audience_messages(
+        &Routing, &ids, publisher, "news", EVENT, &audience, &suspended,
+    )
+    .unwrap();
     let expected = [
         (PUBLISHER, 1, ""),
-        (CONTACT_RESOURCE, 2, REPLY_TO),
-        (EXPLICIT, 3, ""),
+        (SUSPENDED, 2, ""),
+        (CONTACT_RESOURCE, 3, REPLY_TO),
+        (EXPLICIT, 4, ""),
     ]
     .map(|(recipient, sequence, reply_to)| {
         (
@@ -66,7 +77,7 @@ fn pep_audience_messages_use_sequential_ids_in_recipient_order() {
         )
     });
     assert_eq!(messages, expected);
-    assert_eq!(ids.new_uuid(), uuid::Uuid::from_u128(4));
+    assert_eq!(ids.new_uuid(), uuid::Uuid::from_u128(5));
 }
 
 #[tokio::test]

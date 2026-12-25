@@ -463,6 +463,7 @@ pub(super) async fn deliver_local_invitation<S: MucHost>(
         if offline_outcome == OfflineStoreOutcome::RecipientUnavailable {
             return Ok(MessageStep::Done(None));
         }
+        state.offer_stored_message(local_user.id, invitee_jid);
     }
     if !delivered
         && request.temporary_storage

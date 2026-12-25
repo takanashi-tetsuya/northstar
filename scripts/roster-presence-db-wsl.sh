@@ -219,6 +219,9 @@ run_exact_ignored \
   roster::presence_decisions::a_same_name_recreated_owner_cannot_supply_a_captured_probe
 
 run_exact_ignored \
+  roster::presence_decisions::an_account_sees_its_own_resources_without_a_roster_item
+
+run_exact_ignored \
   roster::presence_decisions::broadcast_policy_swap_with_no_allowed_snapshot_never_leaks
 
 run_exact_ignored \
@@ -310,6 +313,18 @@ run_exact_ignored \
 
 run_exact_ignored \
   roster::terminal_presence::sm_expiry_captures_directed_only_grants_from_an_unavailable_source
+
+run_exact_ignored \
+  roster::terminal_presence::contacts_keep_a_resource_that_has_a_new_connection
+
+run_exact_ignored \
+  roster::terminal_presence::a_new_connection_ends_only_the_stream_it_replaced
+
+run_exact_ignored \
+  roster::terminal_presence::suspended_resources_learn_that_another_one_is_gone
+
+run_exact_ignored \
+  roster::terminal_presence::a_suspended_recipient_keeps_the_privacy_list_it_has_selected
 
 run_exact_ignored \
   roster::visibility_gates::a_captured_iq_decision_cannot_authorize_a_replacement_connection_or_generation

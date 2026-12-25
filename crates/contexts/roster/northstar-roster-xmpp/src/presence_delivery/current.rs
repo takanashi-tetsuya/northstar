@@ -1,13 +1,16 @@
+use crate::away_presence::{away_owners, away_route};
 use crate::exact_presence::PresenceEffect;
 use crate::presence::{full_jid_probe_available_response, presence_probe_status_response};
 use crate::PresenceDeliveryHost;
 use anyhow::Result;
+use northstar_roster_application::privacy::PrivacyStanzaKind;
 use northstar_roster_application::probe_decision::{
     PresenceRoute, ProbeCandidate, ProbeDecision, ProbeQuery, ProbeStatus,
 };
 use northstar_roster_core::{
     ClusterPresenceAuthority, ExactPresenceRoute, PresenceAccount, RosterActor,
 };
+use northstar_stream::away_streams::AwayStream;
 use northstar_stream::local_routes::session::OnlineSession;
 use northstar_xml_builder::rewrite::{project_presence_avatar, set_to};
 use northstar_xml_builder::XmlElement;
@@ -148,12 +151,15 @@ async fn resolve_current<H: PresenceDeliveryHost>(
     query: ProbeQuery<'_>,
 ) -> Result<ProbeStatus> {
     let full = CanonicalJid::parse(query.target)?.resourcepart().is_some();
+    // A resource that comes online knows its own presence.
+    let wanted = |full_jid: &str| query.explicit || full_jid != query.requester;
     let local = host
         .session_entries_for(query.target)
         .into_iter()
-        .filter(|(_, session)| {
+        .filter(|(full_jid, session)| {
             session.user_id == query.owner.id
                 && session.auth_generation == query.owner.auth_generation
+                && wanted(full_jid)
         })
         .map(|(full_jid, session)| {
             let route = PresenceRoute {
@@ -185,9 +191,21 @@ async fn resolve_current<H: PresenceDeliveryHost>(
                     .all(|(candidate, _)| candidate.route.exact.full_jid != route.exact.full_jid)
         })
         .collect::<Vec<_>>();
+    let connections: Vec<_> = local
+        .iter()
+        .map(|(candidate, _)| candidate.route.exact.connection_id)
+        .chain(remote.iter().map(|route| route.exact.connection_id))
+        .collect();
+    let mut away = away_owners(host, query.target, &connections).await;
+    away.retain(|stream| wanted(&stream.full_jid));
     let candidates = local
         .iter()
         .map(|(candidate, _)| candidate.clone())
+        .chain(away.iter().map(|stream| ProbeCandidate {
+            route: away_route(stream),
+            available: true,
+            directed: false,
+        }))
         .collect::<Vec<_>>();
     let decision = host
         .presence_service()
@@ -216,8 +234,19 @@ async fn resolve_current<H: PresenceDeliveryHost>(
             host.presence_service().avatar_hash(query.owner.id).await
         };
         for delivery in deliveries {
-            let (candidate, sampled) = &local[delivery.owner];
             let Some(recipient) = delivery.recipient.map(|index| &query.recipients[index]) else {
+                continue;
+            };
+            let Some((candidate, sampled)) = local.get(delivery.owner) else {
+                let stream = &away[delivery.owner - local.len()];
+                let presence = render_current(
+                    stream.last_presence.clone(),
+                    &stream.full_jid,
+                    query.requester,
+                    full,
+                    hash.as_ref().map(|hash| hash.as_deref()).ok(),
+                );
+                show_suspended(host, stream, query.requester, recipient, &presence).await?;
                 continue;
             };
             let route = &candidate.route.exact;
@@ -279,6 +308,42 @@ async fn resolve_current<H: PresenceDeliveryHost>(
     Ok(status)
 }
 
+/// Shows a resource whose client is expected to come back. Should its stream end in the
+/// meantime, those who are told so may not include the recipient.
+async fn show_suspended<H: PresenceDeliveryHost>(
+    host: &H,
+    stream: &AwayStream,
+    requester: &str,
+    recipient: &PresenceRoute,
+    presence: &str,
+) -> Result<()> {
+    if !host
+        .away_stream_admits(stream, requester, PrivacyStanzaKind::PresenceOut)
+        .await
+    {
+        return Ok(());
+    }
+    let source = RosterActor {
+        account_id: stream.account_id,
+        auth_generation: stream.auth_generation,
+        connection_id: stream.connection_id,
+        full_jid: stream.full_jid.clone(),
+    };
+    let effect = PresenceEffect::SuspendedReplay;
+    host.send_presence_route(&source, recipient, presence, effect, true)
+        .await?;
+    if host.away_stream_is_gone(stream).await {
+        let gone = XmlElement::namespaced("presence", "jabber:client")
+            .attr("from", &stream.full_jid)
+            .attr("to", requester)
+            .attr("type", "unavailable")
+            .finish();
+        host.send_presence_route(&source, recipient, &gone, effect, true)
+            .await?;
+    }
+    Ok(())
+}
+
 fn has_directed_grant(session: &OnlineSession, requester: &str) -> bool {
     session
         .directed_presence
@@ -302,7 +367,7 @@ fn probe_owner_is_current(
 /// Renders the atomically sampled presence of an available owner. A failed avatar read
 /// (`hash` of `None`) omits the photo; a cache the projection rejects falls back to bare
 /// availability.
-fn render_current(
+pub(crate) fn render_current(
     cached: Option<String>,
     from: &str,
     recipient: &str,

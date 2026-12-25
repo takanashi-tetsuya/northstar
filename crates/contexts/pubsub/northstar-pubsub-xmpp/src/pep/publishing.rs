@@ -13,6 +13,7 @@ pub(super) struct PepPublishedEventFactory<'a, S> {
     pub(super) publisher_full_jid: Option<String>,
     pub(super) node: &'a str,
     pub(super) event: Option<&'a str>,
+    pub(super) suspended: Vec<String>,
 }
 
 impl<S: PepSession> PepPublishedEventFactory<'_, S> {
@@ -28,6 +29,7 @@ impl<S: PepSession> PepPublishedEventFactory<'_, S> {
             self.node,
             event,
             audience,
+            &self.suspended,
         )
     }
 }
@@ -336,6 +338,7 @@ pub async fn pep_publish<S: PepSession>(
             publisher_full_jid: session.pep_full_jid().map(str::to_owned),
             node,
             event: generic_event.as_deref(),
+            suspended: suspended_resources(session, &user, node).await,
         };
         let result = service
             .publish_pep_items(
@@ -485,6 +488,7 @@ pub(super) async fn pep_retract<S: PepSession>(
     });
     let service = session.pep_pubsub_service();
     let ids = service.time_sources();
+    let suspended = suspended_resources(session, user, node).await;
     let factory = move |audience: &PepAudienceSnapshot| {
         pep_audience_messages(
             session.pep_audience_routing(),
@@ -493,6 +497,7 @@ pub(super) async fn pep_retract<S: PepSession>(
             node,
             &event,
             audience,
+            &suspended,
         )
     };
     let outcome = service.execute_pep_retract(cmd, &factory).await?.outcome;

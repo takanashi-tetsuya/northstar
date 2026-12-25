@@ -4700,6 +4700,59 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$stranger_shares_migration")" -n
 fi
 echo "migration 0266 keeps strangers from using up what others need"
 
+# Migration 0267 corrects two functions of 0266 and adds nothing.
+share_corrections_migration="migrations/0267_stranger_share_corrections.sql"
+for required_fragment in \
+    'IF hosted IS NULL OR northstar_jid_is_hosted(requested_address) IS TRUE OR EXISTS (' \
+    "IF address_domain IN ('conference.' || hosted, 'mix.' || hosted, 'pubsub.' || hosted) THEN" \
+    "RETURN 'stranger';" \
+    "pg_catalog.split_part(invitation.inviter_jid, '@', 2))));" \
+    'AND invitation.consumed_at IS NULL) >= 50' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$share_corrections_migration"; then
+        echo "migration 0267 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$share_corrections_migration")" -ne 2 ] \
+    || [ "$(grep -c '^CREATE ' "$share_corrections_migration")" -ne 2 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|DROP|ALTER[[:space:]]+TABLE)\b' "$share_corrections_migration"; then
+    echo "migration 0267 must only correct the shares of 0266" >&2
+    exit 1
+fi
+echo "migration 0267 corrects the parts of an offline queue and void invitations"
+
+# Migration 0268 adds one scope to a function, ends a stream whose queue is
+# full, and adds two functions.
+replaced_stream_migration="migrations/0268_replaced_and_suspended_streams.sql"
+for required_fragment in \
+    "('single','user','before_generation','full','all','expired','replaced')" \
+    'AND stream.connection_id<>requested_id' \
+    'WHERE successor.connection_id=requested_id' \
+    'AND successor.lease_until>clock_timestamp())' \
+    'CREATE FUNCTION northstar_sm_queue_append_resource(' \
+    'CREATE FUNCTION northstar_sm_account_streams(' \
+    "AND stream.claim_purpose IS DISTINCT FROM 'teardown'" \
+    "AND northstar_offline_queue_share(requested_user, sender_bare) = 'stranger'" \
+    'HAVING pg_catalog.count(*) >= max_stanzas / 4' \
+    'appended := northstar_sm_queue_append_suspended(' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$replaced_stream_migration"; then
+        echo "migration 0268 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE ' "$replaced_stream_migration")" -ne 4 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|DROP|ALTER[[:space:]]+TABLE)\b' "$replaced_stream_migration"; then
+    echo "migration 0268 must only replace two functions and add two" >&2
+    exit 1
+fi
+echo "migration 0268 ends replaced streams and keeps what a suspended one is sent"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

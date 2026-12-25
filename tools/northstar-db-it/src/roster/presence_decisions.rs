@@ -192,6 +192,42 @@ async fn broadcast(
 
 #[tokio::test]
 #[ignore = "requires a random-schema TEST_DATABASE_URL"]
+async fn an_account_sees_its_own_resources_without_a_roster_item() {
+    let fixture = Fixture::new("presence_own").await;
+    let sibling = route(&fixture.owner, SIBLING);
+    let stranger = &fixture.subscriber_route;
+    for (requester, recipient, sees) in [
+        (SIBLING, &sibling, true),
+        (SUBSCRIBER_FULL, stranger, false),
+    ] {
+        for explicit in [false, true] {
+            for target in [OWNER, OWNER_FULL] {
+                let decision = decide_probe(
+                    &fixture.database.pool,
+                    ProbeQuery {
+                        owner: &fixture.owner,
+                        target,
+                        requester,
+                        candidates: std::slice::from_ref(&fixture.owner_route),
+                        recipients: std::slice::from_ref(recipient),
+                        explicit,
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    matches!(decision, ProbeDecision::Available(_)),
+                    sees,
+                    "{requester} {explicit} {target}"
+                );
+            }
+        }
+    }
+    fixture.database.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a random-schema TEST_DATABASE_URL"]
 async fn broadcast_policy_swap_with_no_allowed_snapshot_never_leaks() {
     let fixture = Fixture::new("presence_policy_swap").await;
     fixture.subscribe().await;

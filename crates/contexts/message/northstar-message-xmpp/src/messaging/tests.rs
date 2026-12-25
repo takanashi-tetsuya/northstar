@@ -389,6 +389,58 @@ async fn client_delivery_uses_the_hosts_event_source() {
     assert_eq!(delay.attribute("stamp"), Some("2001-01-01T00:00:00Z"));
 }
 
+/// The targets of a message are chosen before its row is committed. A resource that comes meanwhile has
+/// read its offline queue already, so the sender's side has to look again, and only after the commit.
+#[tokio::test]
+async fn an_undelivered_message_is_offered_again_after_its_commit() {
+    use crate::test_support::{Event, Session, State, RECIPIENT, SENDER, TARGET};
+
+    for (label, body, pushed) in [
+        ("message", "<body>on its way</body>", true),
+        (
+            "read marker",
+            "<displayed xmlns='urn:xmpp:chat-markers:0' id='1'/><store xmlns='urn:xmpp:hints'/>",
+            false,
+        ),
+    ] {
+        let state = State {
+            sessions: Vec::new(),
+            ..State::default()
+        };
+        let session = Session::new(state, true);
+        let client = format!("<message to='{TARGET}/phone' type='chat'>{body}</message>");
+        let routed = set_from(&client, SENDER);
+        let document = Document::parse(&routed).unwrap();
+        super::message(&session, document.root_element(), &routed, &client)
+            .await
+            .unwrap();
+        let events = session.host.state.events();
+        let at = |wanted: fn(&Event) -> bool| events.iter().position(wanted);
+        let commit = at(|event| matches!(event, Event::Commit(..))).expect(label);
+        let offered = at(|event| matches!(event, Event::Offered(..))).expect(label);
+        assert!(commit < offered, "{label}");
+        assert!(
+            events.contains(&Event::Offered(RECIPIENT, format!("{TARGET}/phone"))),
+            "{label}"
+        );
+        assert_eq!(events.contains(&Event::Push(RECIPIENT)), pushed, "{label}");
+    }
+
+    let session = Session::new(State::default(), true);
+    let client = format!("<message to='{TARGET}' type='chat'><body>taken</body></message>");
+    let routed = set_from(&client, SENDER);
+    let document = Document::parse(&routed).unwrap();
+    super::message(&session, document.root_element(), &routed, &client)
+        .await
+        .unwrap();
+    assert!(!session
+        .host
+        .state
+        .events()
+        .iter()
+        .any(|event| matches!(event, Event::Offered(..))));
+}
+
 #[tokio::test]
 async fn client_admission_preserves_commitment_before_routed_effects() {
     use crate::ports::MessageFrameStage;

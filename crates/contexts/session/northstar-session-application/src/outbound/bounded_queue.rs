@@ -50,6 +50,10 @@ impl BoundedQueue {
         self.items.max_capacity()
     }
 
+    pub(super) fn is_closed(&self) -> bool {
+        self.items.is_closed()
+    }
+
     pub(super) fn is_drained(&self) -> bool {
         // A dropped receiver discards its queue and returns the room, so the
         // capacity is read first: it only counts while the queue is open.

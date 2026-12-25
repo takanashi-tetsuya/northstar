@@ -479,7 +479,7 @@ impl LocalSessionTable {
             return None;
         }
         if cancel_live_route {
-            session.terminate(crate::transport::TerminationReason::Replaced);
+            session.terminate(crate::transport::TerminationReason::Resumed);
         }
         Some(session.route_incarnation.subscribe())
     }

@@ -343,6 +343,20 @@ fn each_teardown_scope_binds_only_the_arguments_its_sql_scope_reads() {
         }
     );
     assert_eq!(SmTeardownScope::All.args(), none("all"));
+    assert_eq!(
+        SmTeardownScope::Replaced {
+            user_id: user,
+            full_jid: "a@example.test/r",
+            connection_id: id
+        }
+        .args(),
+        SmTeardownScopeArgs {
+            session_id: Some(id),
+            user_id: Some(user),
+            full_jid: Some("a@example.test/r"),
+            ..none("replaced")
+        }
+    );
     assert_eq!(SmTeardownScope::Expired.args(), none("expired"));
 }
 

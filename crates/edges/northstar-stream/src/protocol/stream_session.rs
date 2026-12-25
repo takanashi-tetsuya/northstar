@@ -8,8 +8,35 @@ use crate::session::StreamSession;
 use crate::transport::{Action, SessionTerminationSignals, TlsSessionEvidence};
 use crate::transport_clock::Instant;
 use northstar_xml_builder::stream::StreamErrorCondition;
-use std::{future::Future, net::IpAddr};
+use std::{future::Future, net::IpAddr, time::Duration};
 use uuid::Uuid;
+
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Far more than a sender needs to use its place in the queue.
+const UNSENT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl<H: SessionHost> ProtocolSession<H> {
+    /// Give up what the offline replays of this connection still hold, now
+    /// that they have stopped and nobody reads the transport's queue.
+    async fn release_replays(&self) {
+        let left = self.outbound.replay_record().take();
+        if left.leases.is_empty() && left.pages.is_empty() {
+            return;
+        }
+        let release = self.host.replay_service().release_leftovers(&left);
+        match tokio::time::timeout(RELEASE_TIMEOUT, release).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => tracing::warn!(
+                ?error,
+                "offline messages of a closed connection stay claimed until the claim expires"
+            ),
+            Err(_) => tracing::warn!(
+                "offline messages of a closed connection stay claimed: the database is slow"
+            ),
+        }
+    }
+}
 
 impl<H: SessionHost> StreamSession for ProtocolSession<H> {
     fn connection_id(&self) -> Uuid {
@@ -134,7 +161,26 @@ impl<H: SessionHost> StreamSession for ProtocolSession<H> {
         ProtocolSession::take_checkpoint_reply(self)
     }
 
+    async fn keep_unsent(&mut self, queue: &mut tokio::sync::mpsc::Receiver<OutboundItem>) {
+        queue.close();
+        // A sender that has its place in the queue already still uses it.
+        let everything = async {
+            while let Some(mut item) = queue.recv().await {
+                item.leave_queue();
+                self.unsent.push(item);
+            }
+        };
+        if tokio::time::timeout(UNSENT_TIMEOUT, everything)
+            .await
+            .is_err()
+        {
+            tracing::warn!(connection_id = %self.connection_id, "the queue of a connection that has ended stays in use");
+            self.sm.resume_allowed = false;
+        }
+    }
+
     async fn finalize(&mut self) {
         ProtocolSession::finalize(self).await;
+        self.release_replays().await;
     }
 }

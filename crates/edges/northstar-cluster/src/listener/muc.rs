@@ -243,8 +243,8 @@ pub(super) async fn broadcast_muc_stanza<A: ClusterAdapters>(
     for session in sessions {
         let session = if audience.is_some() {
             use northstar_room_core::occupancy::LocalMucOccupantIdentity;
-            use northstar_stream::local_routes::muc_table::with_local_muc_occupant_exact;
-            let Some(current) = with_local_muc_occupant_exact(
+            use northstar_stream::local_routes::muc_table::local_muc_occupancy_in;
+            let Some(current) = local_muc_occupancy_in(
                 &muc_endpoints.occupants,
                 LocalMucOccupantIdentity {
                     room_jid: target,
@@ -253,7 +253,6 @@ pub(super) async fn broadcast_muc_stanza<A: ClusterAdapters>(
                     connection_id: session.connection_id,
                     cluster_epoch: session.cluster_epoch,
                 },
-                |current| current.clone(),
             ) else {
                 continue;
             };
@@ -298,16 +297,12 @@ fn broadcast_recipients(
     room_jid: &str,
     audience: Option<&[northstar_room_core::occupancy::MucOccupantRoute]>,
 ) -> Vec<northstar_stream::local_routes::muc::MucOccupant> {
-    use northstar_stream::local_routes::muc_table::with_local_muc_occupant_exact;
+    use northstar_stream::local_routes::muc_table::local_muc_occupancy_in;
     match audience {
         Some(audience) => audience
             .iter()
             .filter_map(|route| {
-                with_local_muc_occupant_exact(
-                    &endpoints.occupants,
-                    route.identity(room_jid),
-                    |current| current.clone(),
-                )
+                local_muc_occupancy_in(&endpoints.occupants, route.identity(room_jid))
             })
             .collect(),
         None => endpoints.room_occupants(room_jid),

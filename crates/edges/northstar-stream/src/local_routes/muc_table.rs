@@ -58,6 +58,28 @@ pub fn with_local_muc_occupant_exact<R>(
     Some(update(&mut occupant))
 }
 
+/// The occupant that a room event names, also when it has another connection
+/// than `identity` says: a resumed stream keeps its occupancy, and the event
+/// may have been committed before the resume or while it was going on.
+pub fn local_muc_occupancy_in(
+    occupants: &DashMap<String, MucOccupant>,
+    identity: LocalMucOccupantIdentity<'_>,
+) -> Option<MucOccupant> {
+    if identity.cluster_epoch.is_nil() {
+        return None;
+    }
+    let room_jid = northstar_xmpp_types::jid::canonicalize_bare(identity.room_jid).ok()?;
+    let key = northstar_room_core::stanza::muc_occupant_key(&room_jid, identity.nick);
+    occupants
+        .get(&key)
+        .filter(|current| {
+            current.room_jid == room_jid
+                && current.full_jid == identity.full_jid
+                && current.cluster_epoch == identity.cluster_epoch
+        })
+        .map(|current| current.clone())
+}
+
 pub fn set_local_muc_affiliation_exact_in(
     occupants: &DashMap<String, MucOccupant>,
     identity: LocalMucOccupantIdentity<'_>,
@@ -417,6 +439,13 @@ pub fn federated_muc_occupants_of_in(
 pub struct LocalMucOccupantTable(Arc<DashMap<String, MucOccupant>>);
 
 impl LocalMucOccupantTable {
+    pub fn local_muc_occupancy(
+        &self,
+        identity: LocalMucOccupantIdentity<'_>,
+    ) -> Option<MucOccupant> {
+        local_muc_occupancy_in(&self.0, identity)
+    }
+
     pub fn local_muc_occupant_exact(
         &self,
         identity: LocalMucOccupantIdentity<'_>,
@@ -602,6 +631,28 @@ mod tests {
             connection_id,
             sm_session_id: None,
             payload: String::new(),
+        }
+    }
+
+    #[test]
+    fn an_event_finds_the_occupancy_on_its_next_connection_but_no_other_occupancy() {
+        let occupants = DashMap::new();
+        let named = occupant(Uuid::new_v4(), Uuid::new_v4());
+        let key = northstar_room_core::stanza::muc_occupant_key(&named.room_jid, &named.nick);
+        let find = |occupants: &DashMap<_, _>| {
+            local_muc_occupancy_in(occupants, (&named).into()).map(|found| found.connection_id)
+        };
+        assert_eq!(find(&occupants), None);
+        let resumed = occupant(Uuid::new_v4(), named.cluster_epoch);
+        occupants.insert(key.clone(), resumed.clone());
+        assert_eq!(find(&occupants), Some(resumed.connection_id));
+
+        let joined_again = occupant(named.connection_id, Uuid::new_v4());
+        let mut stranger = resumed;
+        stranger.full_jid = "mallory@example.test/Phone".to_owned();
+        for other in [joined_again, stranger] {
+            occupants.insert(key.clone(), other);
+            assert_eq!(find(&occupants), None);
         }
     }
 

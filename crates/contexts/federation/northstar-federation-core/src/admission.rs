@@ -107,8 +107,11 @@ impl FederationAdmission {
 /// Why the outbox refused a stanza.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FederationAdmissionRejection {
-    /// The global or per-domain capacity is exhausted; retrying later may work.
+    /// The outbox as a whole has no room; retrying later may work.
     QuotaExceeded,
+    /// The queue to the target domain has no room, for example because nobody
+    /// answers there. Other domains are not affected.
+    DomainQuotaExceeded,
     /// The stanza, its target or its bounce address can never be admitted.
     Invalid,
     /// The outbox could not be reached.
@@ -119,6 +122,7 @@ impl std::fmt::Display for FederationAdmissionRejection {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::QuotaExceeded => "federation outbox capacity exhausted",
+            Self::DomainQuotaExceeded => "federation outbox capacity of the domain exhausted",
             Self::Invalid => "federation stanza cannot be admitted",
             Self::Unavailable => "federation outbox unavailable",
         })
@@ -129,8 +133,11 @@ impl FederationAdmissionRejection {
     /// Classify an enqueue error: capacity and content errors are typed, and
     /// anything else means the outbox was unreachable.
     pub fn classify(error: &anyhow::Error) -> Self {
-        if error.is::<crate::S2sOutboxCapacityExceeded>() {
-            Self::QuotaExceeded
+        if let Some(capacity) = error.downcast_ref::<crate::S2sOutboxCapacityExceeded>() {
+            match capacity {
+                crate::S2sOutboxCapacityExceeded::Global => Self::QuotaExceeded,
+                crate::S2sOutboxCapacityExceeded::PerDomain => Self::DomainQuotaExceeded,
+            }
         } else if error.is::<S2sOutboxInvalidAdmission>() {
             Self::Invalid
         } else {

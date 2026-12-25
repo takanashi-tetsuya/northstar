@@ -512,6 +512,12 @@ mod host_ports {
         async fn revoke_sm_session_with_teardown(&self, _id: uuid::Uuid) -> anyhow::Result<()> {
             panic!("unexpected host call: revoke_sm_session_with_teardown")
         }
+        async fn finish_replaced_sm_sessions(
+            &self,
+            _: northstar_session_application::sm_teardown::ReplacedResource<'_>,
+        ) -> anyhow::Result<()> {
+            panic!("unexpected host call: finish_replaced_sm_sessions")
+        }
         #[allow(clippy::too_many_arguments)]
         fn sm_buffer_limits(&self) -> SmBufferLimits {
             northstar_session_application::sm::SmBufferLimits {
@@ -627,6 +633,7 @@ mod host_ports {
         async fn begin_suspended_muc_resume(
             &self,
             _endpoints: &[Arc<SuspendedMucEndpoint>],
+            _capacity: &northstar_session_application::sm_capacity::SmCapacityLease,
             _base_stanzas: usize,
             _base_bytes: usize,
         ) -> bool {
@@ -655,6 +662,7 @@ mod host_ports {
         #[allow(clippy::too_many_arguments)]
         async fn mark_suspended_muc_durable(
             &self,
+            _connection_id: uuid::Uuid,
             _endpoints: Vec<Arc<SuspendedMucEndpoint>>,
         ) -> bool {
             assert!(_endpoints.is_empty());
@@ -664,6 +672,7 @@ mod host_ports {
         async fn pause_suspended_muc_delivery(
             &self,
             _sm_session_id: uuid::Uuid,
+            _connection_id: uuid::Uuid,
         ) -> Vec<Arc<SuspendedMucEndpoint>> {
             assert_eq!(_sm_session_id, Uuid::from_u128(401));
             vec![]
@@ -679,6 +688,7 @@ mod host_ports {
         #[allow(clippy::too_many_arguments)]
         async fn seal_suspended_muc_endpoints(
             &self,
+            _connection_id: uuid::Uuid,
             _endpoints: &[Arc<SuspendedMucEndpoint>],
         ) -> () {
             panic!("unexpected host call: seal_suspended_muc_endpoints")

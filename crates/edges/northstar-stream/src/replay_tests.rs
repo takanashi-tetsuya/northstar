@@ -181,10 +181,37 @@ struct ReplayCalls {
     released_suffix: Vec<Uuid>,
     pending_rechecks: usize,
     script: Option<live_order::ReplayScript>,
+    /// The candidates of each search for waiting messages, and its answers.
+    waiting_searches: Vec<Vec<northstar_session_application::replay::WaitingCandidate>>,
+    waiting: Vec<usize>,
+    /// The cutoffs of the replays that such a search started.
+    waiting_cutoffs: Vec<northstar_time::DateTime<Utc>>,
+}
+
+/// The cutoff that the fake database answers.
+fn waiting_cutoff() -> northstar_time::DateTime<Utc> {
+    northstar_time::DateTime::from_timestamp(1_000_000_000, 0).unwrap()
 }
 
 #[derive(Clone)]
 struct ReplayRepositoryFake(Arc<std::sync::Mutex<ReplayCalls>>);
+
+impl northstar_session_application::replay::WaitingMessageRepository for ReplayRepositoryFake {
+    async fn waiting(
+        &self,
+        candidates: &[northstar_session_application::replay::WaitingCandidate],
+    ) -> Result<Vec<northstar_session_application::replay::WaitingMessages>> {
+        let mut calls = self.0.lock().unwrap();
+        calls.waiting_searches.push(candidates.to_vec());
+        let found = calls.waiting.iter().map(|candidate| {
+            northstar_session_application::replay::WaitingMessages {
+                candidate: *candidate,
+                cutoff: waiting_cutoff(),
+            }
+        });
+        Ok(found.collect())
+    }
+}
 
 impl northstar_session_application::replay::ReplayLeaseRepository for ReplayRepositoryFake {
     async fn username(&self, recipient: Uuid) -> Result<Option<String>> {
@@ -211,6 +238,8 @@ impl northstar_session_application::replay::ReplayLeaseRepository for ReplayRepo
         if calls.authority_cut.is_none() && calls.script.is_none() {
             assert_eq!(cutoff, None);
         }
+        let waiting = cutoff.filter(|cutoff| *cutoff == waiting_cutoff());
+        calls.waiting_cutoffs.extend(waiting);
         calls.acquisitions.push(tokio::time::Instant::now());
         if calls.busy_remaining > 0 {
             calls.busy_remaining -= 1;
@@ -271,9 +300,15 @@ impl ReplayRepository for ReplayRepositoryFake {
             calls.authority_cut.is_some() || calls.script.is_some(),
             "empty replay must not release a suffix"
         );
-        assert_eq!(token, authority::CLAIM_TOKEN);
+        assert!(calls.script.is_some() || token == authority::CLAIM_TOKEN);
         calls.released_suffix.extend_from_slice(ids);
         Ok(ids.len() as u64)
+    }
+    async fn release_leftovers(
+        &self,
+        _: &northstar_session_application::replay::ReplayLeftovers,
+    ) -> Result<u64> {
+        panic!("only the end of a connection releases what it left")
     }
     async fn fence_socket_write(
         &self,
@@ -450,3 +485,6 @@ mod live_order;
 #[cfg(test)]
 #[path = "replay/pending_subscription_tests.rs"]
 mod pending_subscription;
+#[cfg(test)]
+#[path = "replay/stored_message_tests.rs"]
+mod stored_message;

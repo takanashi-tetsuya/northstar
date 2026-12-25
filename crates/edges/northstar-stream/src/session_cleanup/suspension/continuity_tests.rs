@@ -104,6 +104,82 @@ async fn standalone_durable_promotion_runs_the_postgres_transition() {
         occupants,
         Standalone,
     );
-    assert!(!context.mark_suspended_muc_durable(vec![endpoint]).await);
+    assert!(
+        !context
+            .mark_suspended_muc_durable(Uuid::from_u128(1), vec![endpoint])
+            .await
+    );
     assert!(called.load(Ordering::Relaxed));
+}
+
+#[tokio::test]
+async fn a_late_cleanup_leaves_the_buffer_to_the_resume() {
+    use crate::local_routes::suspended_muc as buffer;
+    use crate::session_cleanup::recovery::tests::snapshot;
+    use northstar_session_application::sm_capacity::{SmCapacityMetrics, SmMemoryGovernor};
+    let (session, old, new) = (Uuid::from_u128(3), Uuid::from_u128(1), Uuid::from_u128(4));
+    let called = AtomicBool::new(false);
+    let governor = SmMemoryGovernor::new(
+        9_000,
+        9_000,
+        1,
+        9_000,
+        Arc::new(SmCapacityMetrics::default()),
+    )
+    .unwrap();
+    let limits = SmSuspensionLimits {
+        max_stanzas: 8,
+        max_bytes: 4096,
+    };
+    let occupants = Arc::new(DashMap::new());
+    let context = SmSuspensionContext::new(
+        Repository(&called),
+        limits,
+        Arc::clone(&occupants),
+        Standalone,
+    );
+    let endpoint = Arc::new(SuspendedMucEndpoint::new_collecting(session, 0, 0));
+    let sessions = DashMap::from_iter([(session, Arc::clone(&endpoint))]);
+    let endpoints = vec![Arc::clone(&endpoint)];
+    let queue = |text: &'static str| {
+        let endpoint = Arc::clone(&endpoint);
+        async move {
+            let mut buffer = endpoint.buffer.lock().await;
+            assert!(buffer.enqueue_volatile(text.to_owned(), 8, 4096));
+        }
+    };
+
+    // The cleanup writes what the buffer holds along with the stream.
+    queue("in the database").await;
+    let mut written = snapshot();
+    context
+        .snapshot_suspended_muc_for_disconnect(old, &endpoints, &mut written)
+        .await
+        .unwrap();
+    assert_eq!(written.unacked.len(), 2);
+
+    // The client is back before the cleanup has finished.
+    let paused = buffer::pause_suspended_muc_delivery(&occupants, &sessions, session, new).await;
+    let capacity = governor.try_reserve_live(100).unwrap();
+    assert!(buffer::begin_suspended_muc_resume(&paused, &capacity, 1, 15).await);
+    assert!(endpoint.sm_capacity.lock().unwrap().is_some());
+    queue("later").await;
+
+    assert!(
+        context
+            .mark_suspended_muc_durable(old, endpoints.clone())
+            .await
+    );
+    context.seal_suspended_muc_endpoints(old, &endpoints).await;
+    let mut late = snapshot();
+    context
+        .snapshot_suspended_muc_for_disconnect(old, &endpoints, &mut late)
+        .await
+        .unwrap();
+    assert_eq!(late.unacked.len(), 1);
+    assert_eq!(
+        buffer::snapshot_suspended_muc_buffer_for_resume(&endpoint).await,
+        Some(vec!["later".to_owned()])
+    );
+    assert!(!called.load(Ordering::Relaxed));
 }

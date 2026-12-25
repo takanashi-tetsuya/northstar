@@ -9,7 +9,9 @@ use northstar_roster_xmpp::federated_presence::send_presence_to_peer;
 use northstar_roster_xmpp::presence_delivery::{
     answer_local_probe, replay_to_captured_routes, withdraw_presence,
 };
+use northstar_stream::away_streams::AwayStreams;
 use northstar_stream::outbound::PresenceDelivery;
+use northstar_stream::suspended_resource::ResourceStanza;
 use std::sync::atomic::Ordering;
 
 impl ExactPresenceHost for ServerNode {
@@ -83,10 +85,12 @@ impl ExactPresenceHost for ServerNode {
             priority: None,
             available: None,
         };
-        if !matches!(effect, PresenceEffect::Withdrawal)
-            && table
-                .with_exact_message_route(&source_route, |_| ())
-                .is_none()
+        if !matches!(
+            effect,
+            PresenceEffect::Withdrawal | PresenceEffect::SuspendedReplay
+        ) && table
+            .with_exact_message_route(&source_route, |_| ())
+            .is_none()
         {
             return Ok(false);
         }
@@ -96,9 +100,9 @@ impl ExactPresenceHost for ServerNode {
                 (PresenceDelivery::Status { source_epoch }, source_epoch)
             }
             PresenceEffect::Withdrawal => (PresenceDelivery::Status { source_epoch: None }, None),
-            PresenceEffect::CurrentReplay | PresenceEffect::ProbeResponse => {
-                (PresenceDelivery::ProbeReply, None)
-            }
+            PresenceEffect::CurrentReplay
+            | PresenceEffect::ProbeResponse
+            | PresenceEffect::SuspendedReplay => (PresenceDelivery::ProbeReply, None),
         };
         if route.node_id.is_some() {
             let kind = match effect {
@@ -115,6 +119,8 @@ impl ExactPresenceHost for ServerNode {
                 }
                 PresenceEffect::Withdrawal => ExactControlKind::UnavailablePresence,
                 PresenceEffect::CurrentReplay => ExactControlKind::CurrentPresenceReplay,
+                // Another node would look for the connection of the source.
+                PresenceEffect::SuspendedReplay => return Ok(false),
                 PresenceEffect::ProbeResponse => ExactControlKind::ProbeResponse,
             };
             return self
@@ -131,16 +137,32 @@ impl ExactPresenceHost for ServerNode {
             priority: None,
             available: None,
         };
-        Ok(table.with_exact_message_route(&route, |current| {
-            (!available_only || current.available.load(Ordering::Acquire))
+        let taken = table.with_exact_message_route(&route, |current| {
+            let wanted = (!available_only || current.available.load(Ordering::Acquire))
                 && (matches!(effect, PresenceEffect::Broadcast { .. })
                     && source.account_id == route.account_id
-                    || current.privacy_active_snapshot() == recipient.active_list)
+                    || current.privacy_active_snapshot() == recipient.active_list);
+            let taken = wanted
                 && current
                     .sender
                     .try_send_presence(stanza.to_owned(), scope)
-                    .is_ok()
-        }) == Some(true))
+                    .is_ok();
+            (taken || !wanted || !current.sender.is_closed()).then_some(taken)
+        });
+        Ok(match taken.flatten() {
+            Some(taken) => taken,
+            None => {
+                self.hand_to_away_stream(ResourceStanza {
+                    account_id: route.account_id,
+                    full_jid: &route.full_jid,
+                    sender: &source.full_jid,
+                    room: None,
+                    stanza,
+                    screened: true,
+                })
+                .await
+            }
+        })
     }
 
     async fn answer_presence_probe(

@@ -1,3 +1,4 @@
+use crate::away_presence::{away_owners, away_recipients, away_route};
 use crate::exact_presence::PresenceEffect;
 use crate::PresenceDeliveryHost;
 use anyhow::Result;
@@ -17,15 +18,23 @@ pub async fn withdraw_presence<H: PresenceDeliveryHost>(
     if owner.id == recipient.id {
         return Ok(());
     }
-    let sources = host
+    let mut sources = host
         .capture_presence_routes(owner_bare, owner, true)
         .await?;
+    let connections: Vec<_> = sources
+        .iter()
+        .map(|route| route.exact.connection_id)
+        .collect();
+    let away = away_owners(host, owner_bare, &connections).await;
+    sources.extend(away.iter().map(away_route));
     if sources.is_empty() {
         return Ok(());
     }
-    let recipients = host
+    let mut recipients = host
         .capture_presence_routes(recipient_bare, recipient, true)
         .await?;
+    let away = away_recipients(host, &[recipient_bare], recipients.iter(), owner_bare, true).await;
+    recipients.extend(away);
     for source in sources {
         let source = RosterActor {
             account_id: source.exact.account_id,

@@ -5,8 +5,8 @@ use northstar_delivery_core::bosh_ownership::{
 };
 use northstar_delivery_core::{DurableDelivery, TransportOwnershipSource as Source};
 use northstar_session_application::replay::{
-    OfflineReplayLeaseAcquire, ReplayLeaseRepository, ReplayPageOutcome, ReplayRepository,
-    ReplaySession,
+    OfflineReplayLeaseAcquire, ReplayLeaseRepository, ReplayLeftovers, ReplayPageOutcome,
+    ReplayRepository, ReplaySession,
 };
 use northstar_time::{DateTime, Utc};
 use std::collections::{BTreeMap, BTreeSet};
@@ -154,6 +154,10 @@ impl ReplayRepository for ReplayStore {
 
     async fn release_unsent(&self, _: &ReplaySession, _: Uuid, _: &[Uuid]) -> Result<u64> {
         panic!("unexpected replay page release")
+    }
+
+    async fn release_leftovers(&self, _: &ReplayLeftovers) -> Result<u64> {
+        panic!("unexpected release after a connection")
     }
 
     async fn finish(&self, _: &ReplaySession) -> Result<bool> {

@@ -1,4 +1,5 @@
 use super::muc::create_harness_owned_schema;
+use northstar_room_application::locked_muc_expiry::LockedMucExpiryRepository;
 use northstar_room_application::muc_service::{CommittedRoomRetirement, MucRoomIncarnation};
 use northstar_room_core::{occupancy::MucOccupantRoute, ClusterMucAudienceSnapshot};
 use northstar_room_postgres::cluster_muc::{
@@ -6,6 +7,7 @@ use northstar_room_postgres::cluster_muc::{
     transition_cluster_muc_occupancy, ClusterMucJoin, ClusterMucJoinOutcome, ClusterMucOccupancy,
     ClusterMucOccupancyTarget, ClusterMucPrincipal, ClusterMucTransitionOutcome,
 };
+use northstar_room_postgres::locked_muc_expiry_repository::PostgresLockedMucExpiryRepository;
 use northstar_room_postgres::muc::{
     cancel_locked_muc_room, delete_expired_locked_muc_room, delete_expired_locked_muc_rooms,
     delete_temporary_muc_room, get_or_create_muc_room, muc_departed_room, muc_room,
@@ -509,6 +511,85 @@ async fn temporary_room_cleanup_deletes_only_the_departed_incarnation() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn a_temporary_room_that_nobody_comes_back_to_ends() {
+    let fixture = Fixture::new().await;
+    let pool = &fixture.pool;
+    let set = async |room: Uuid, change: &'static str| {
+        sqlx::query(sqlx::AssertSqlSafe(change))
+            .bind(room)
+            .execute(pool)
+            .await
+            .unwrap();
+    };
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    const LEFT: &str = "UPDATE cluster_muc_occupancies
+        SET lease_until=lease_until-INTERVAL '25 hours',updated_at=updated_at-INTERVAL '25 hours'
+      WHERE room_id=$1";
+    let mut rooms = std::collections::HashMap::new();
+    for label in [
+        "abandoned",
+        "persistent",
+        "locked",
+        "new",
+        "occupied",
+        "recent",
+    ] {
+        let (room, _) = get_or_create_muc_room(
+            pool,
+            label,
+            fixture.owner,
+            OWNER,
+            crate::support::muc_actor(pool, OWNER).await.as_ref(),
+        )
+        .await
+        .unwrap();
+        if !matches!(label, "persistent" | "new") {
+            fixture.join(&room, Uuid::new_v4(), None).await;
+        }
+        if label != "locked" {
+            set(
+                room.id,
+                "UPDATE muc_rooms SET configuration_state='active',configuration_owner_jid=NULL,
+                        configuration_expires_at=NULL WHERE id=$1",
+            )
+            .await;
+        }
+        if label == "persistent" {
+            set(room.id, "UPDATE muc_rooms SET persistent=TRUE WHERE id=$1").await;
+        }
+        if label != "new" {
+            set(
+                room.id,
+                "UPDATE muc_rooms SET created_at=created_at-INTERVAL '2 days' WHERE id=$1",
+            )
+            .await;
+        }
+        rooms.insert(label, room);
+    }
+    set(rooms["abandoned"].id, LEFT).await;
+    set(rooms["locked"].id, LEFT).await;
+    set(
+        rooms["recent"].id,
+        "UPDATE cluster_muc_occupancies SET lease_until=lease_until-INTERVAL '23 hours'
+          WHERE room_id=$1",
+    )
+    .await;
+
+    let repository = PostgresLockedMucExpiryRepository::new(pool.clone());
+    let ended = repository.expire_abandoned_rooms(DAY, 100).await.unwrap();
+    let [retired] = ended.as_slice() else {
+        panic!("one room is abandoned, not {ended:?}")
+    };
+    assert_eq!(retired.room, incarnation(&rooms["abandoned"]));
+    assert!(retired.occupants.is_empty());
+    assert!(muc_room(pool, "abandoned").await.unwrap().is_none());
+    let again = repository.expire_abandoned_rooms(DAY, 100).await.unwrap();
+    assert!(again.is_empty());
+    fixture.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
 async fn idle_locked_room_expiry_is_unchanged() {
     let fixture = Fixture::new().await;
     let room = fixture.create().await;
@@ -527,5 +608,45 @@ async fn idle_locked_room_expiry_is_unchanged() {
         .await
         .unwrap()
         .is_empty());
+    fixture.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn an_occupant_that_came_back_has_not_departed() {
+    let fixture = Fixture::new().await;
+    let room = fixture.create().await;
+    let old_stream = Some(Uuid::new_v4());
+    let old = fixture.join(&room, Uuid::new_v4(), old_stream).await;
+    let suspended = MucOccupantRoute {
+        connection_id: Uuid::nil(),
+        ..route(&old)
+    };
+    for departed in [&route(&old), &suspended] {
+        assert_eq!(
+            muc_departed_room(&fixture.pool, LOCALPART, departed, old_stream)
+                .await
+                .unwrap(),
+            Some(incarnation(&room))
+        );
+    }
+    // The client starts again, joins with the same nickname, and its old
+    // stream expires later.
+    let new_stream = Some(Uuid::new_v4());
+    let new = fixture.join(&room, Uuid::new_v4(), new_stream).await;
+    for departed in [&route(&old), &suspended] {
+        assert_eq!(
+            muc_departed_room(&fixture.pool, LOCALPART, departed, old_stream)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+    assert_eq!(
+        muc_departed_room(&fixture.pool, LOCALPART, &route(&new), new_stream)
+            .await
+            .unwrap(),
+        Some(incarnation(&room))
+    );
     fixture.finish().await;
 }

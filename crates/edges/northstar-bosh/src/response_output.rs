@@ -316,6 +316,7 @@ pub(super) fn termination_response(
         }
         TerminationReason::Shutdown => bosh_terminate_element(Some(BoshCondition::SystemShutdown)),
         TerminationReason::Replaced
+        | TerminationReason::Resumed
         | TerminationReason::CredentialRevoked
         | TerminationReason::AccountRemoved => {
             bosh_terminate_element(Some(BoshCondition::RemoteStreamError)).child(

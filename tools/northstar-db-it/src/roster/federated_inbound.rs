@@ -204,6 +204,7 @@ impl Fixture {
             .handoff_federated_presence(&owner, &self.account, request, routes)
             .await
             .unwrap()
+            .status
     }
 
     async fn seed_pending(&self, contacts: impl IntoIterator<Item = String>) {

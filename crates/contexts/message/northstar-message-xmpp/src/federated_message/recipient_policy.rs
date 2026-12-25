@@ -11,6 +11,13 @@ pub(super) struct RecipientPolicy {
     pub(super) remote_route_exists: bool,
 }
 
+/// Why the message goes no further, and what the sender is answered.
+pub(super) enum Refusal {
+    Final(Option<String>),
+    /// The address names a resource that is not connected.
+    NoResource(Option<String>),
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "retain the inbound policy inputs at the existing decision point"
@@ -24,17 +31,19 @@ pub(super) async fn select<H: FederatedMessageHost>(
     message_type: &str,
     bare_target: bool,
     degraded_spool_eligible: bool,
-) -> Result<ControlFlow<Option<String>, RecipientPolicy>> {
+) -> Result<ControlFlow<Refusal, RecipientPolicy>> {
     if bare_target {
         match northstar_message_core::bare_message_route(message_type) {
             northstar_message_core::BareMessageRoute::Reject => {
-                return Ok(Break(inbound_message_error(
+                return Ok(Break(Refusal::Final(inbound_message_error(
                     root,
                     StanzaErrorType::Cancel,
                     StanzaErrorCondition::ServiceUnavailable,
-                )));
+                ))));
             }
-            northstar_message_core::BareMessageRoute::Ignore => return Ok(Break(None)),
+            northstar_message_core::BareMessageRoute::Ignore => {
+                return Ok(Break(Refusal::Final(None)))
+            }
             northstar_message_core::BareMessageRoute::Primary
             | northstar_message_core::BareMessageRoute::All => {}
         }
@@ -48,11 +57,11 @@ pub(super) async fn select<H: FederatedMessageHost>(
         state.message_service().direct_mode(),
         degraded_spool_eligible,
     ) else {
-        return Ok(Break(inbound_message_error(
+        return Ok(Break(Refusal::Final(inbound_message_error(
             root,
             StanzaErrorType::Wait,
             StanzaErrorCondition::ServiceUnavailable,
-        )));
+        ))));
     };
     let mut privacy_candidates = if spool_only_privacy {
         Vec::new()
@@ -74,11 +83,11 @@ pub(super) async fn select<H: FederatedMessageHost>(
         }
     }
     if unfiltered_privacy_candidates > 0 && !privacy_allowed {
-        return Ok(Break(inbound_message_error(
+        return Ok(Break(Refusal::Final(inbound_message_error(
             root,
             StanzaErrorType::Cancel,
             StanzaErrorCondition::ServiceUnavailable,
-        )));
+        ))));
     }
     let remote_route_exists =
         !spool_only_privacy && state.s2s_remote_recipient_route_exists(to).await;
@@ -89,11 +98,11 @@ pub(super) async fn select<H: FederatedMessageHost>(
             .default_recipient_privacy_denies(recipient.id, from)
             .await?
     {
-        return Ok(Break(inbound_message_error(
+        return Ok(Break(Refusal::Final(inbound_message_error(
             root,
             StanzaErrorType::Cancel,
             StanzaErrorCondition::ServiceUnavailable,
-        )));
+        ))));
     }
     // Deterministic full-resource failure is still a truthful stanza error
     // before admission. After the durable transaction commits, the same
@@ -101,13 +110,15 @@ pub(super) async fn select<H: FederatedMessageHost>(
     // resource-affine outbox without returning an error.
     if !bare_target && unfiltered_privacy_candidates == 0 && !remote_route_exists {
         match northstar_message_core::full_no_match_route(message_type) {
-            northstar_message_core::FullNoMatchRoute::Ignore => return Ok(Break(None)),
+            northstar_message_core::FullNoMatchRoute::Ignore => {
+                return Ok(Break(Refusal::NoResource(None)))
+            }
             northstar_message_core::FullNoMatchRoute::Reject => {
-                return Ok(Break(inbound_message_error(
+                return Ok(Break(Refusal::NoResource(inbound_message_error(
                     root,
                     StanzaErrorType::Cancel,
                     StanzaErrorCondition::ServiceUnavailable,
-                )));
+                ))));
             }
             northstar_message_core::FullNoMatchRoute::FallbackChat => {}
         }

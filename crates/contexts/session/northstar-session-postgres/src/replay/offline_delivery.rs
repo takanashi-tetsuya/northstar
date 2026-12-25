@@ -85,10 +85,19 @@ pub async fn release_offline_replay_lease(
     pool: &PgPool,
     lease: &OfflineReplayLease,
 ) -> Result<bool> {
+    release_lease(pool, lease.recipient_id, &lease.resource, lease.owner_token).await
+}
+
+async fn release_lease(
+    pool: &PgPool,
+    recipient_id: Uuid,
+    resource: &str,
+    owner_token: Uuid,
+) -> Result<bool> {
     sqlx::query_scalar::<_, Option<bool>>("SELECT northstar_offline_replay_lease_release($1,$2,$3)")
-        .bind(lease.recipient_id)
-        .bind(&lease.resource)
-        .bind(lease.owner_token)
+        .bind(recipient_id)
+        .bind(resource)
+        .bind(owner_token)
         .fetch_one(pool)
         .await?
         .context("offline replay lease capability refused the release")
@@ -224,6 +233,7 @@ pub(crate) async fn claim_current_page(
     pool: &PgPool,
     session: &ReplaySession,
     authority: ReplayPageAuthority<'_>,
+    page_claim: Uuid,
     bind2_mam_catchup: bool,
     ttl_days: i64,
 ) -> Result<AuthorizedReplayClaim> {
@@ -240,7 +250,7 @@ pub(crate) async fn claim_current_page(
         authority.active_privacy_list,
         bind2_mam_catchup,
         REPLAY_OWNER_LEASE_SECONDS,
-        Some((session, authority.is_current)),
+        Some((session, authority.is_current, page_claim)),
         test_hook,
     )
     .await?;
@@ -258,7 +268,11 @@ pub(crate) async fn claim_current_page(
     })
 }
 
-type CurrentClaim<'a> = (&'a ReplaySession, &'a (dyn Fn() -> bool + Send + Sync));
+type CurrentClaim<'a> = (
+    &'a ReplaySession,
+    &'a (dyn Fn() -> bool + Send + Sync),
+    Uuid,
+);
 
 struct ClaimSnapshot {
     offline: OfflineReplayPageOutcome,
@@ -365,12 +379,12 @@ async fn claim_offline_replay_page_once(
         owner_resource == lease.resource,
         "lease resource does not match owner_full_jid resource"
     );
-    let claim_token = Uuid::new_v4();
+    let claim_token = current.map_or_else(Uuid::new_v4, |(_, _, page_claim)| page_claim);
     let mut transaction = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         .execute(&mut *transaction)
         .await?;
-    if let Some((session, is_current)) = current {
+    if let Some((session, is_current, _)) = current {
         if !is_current()
             || !lock_account(
                 &mut transaction,
@@ -394,7 +408,7 @@ async fn claim_offline_replay_page_once(
         hook.pause_once_after_snapshot().await;
     }
 
-    let version = if let Some((session, is_current)) = current {
+    let version = if let Some((session, is_current, _)) = current {
         let version =
             policy_version(&mut transaction, session.route(), active_privacy_list).await?;
         if !is_current() || version.is_none() {
@@ -551,7 +565,7 @@ async fn claim_offline_replay_page_once(
         )
         .await?;
     }
-    if current.is_some_and(|(_, is_current)| !is_current()) {
+    if current.is_some_and(|(_, is_current, _)| !is_current()) {
         transaction.rollback().await?;
         return Ok(ClaimSnapshot::stale());
     }
@@ -666,6 +680,34 @@ pub async fn release_untransferred_offline_claims(
         "offline replay unsent suffix lost its exact page claim"
     );
     Ok(released)
+}
+
+/// Give up what the replays of a closed connection still hold, so that the next
+/// connection need not wait until it expires. Unlike in
+/// [`release_untransferred_offline_claims`] the messages may have changed hands
+/// already; a message with another claim is left alone.
+pub async fn release_replay_leftovers(
+    pool: &PgPool,
+    left: &northstar_session_application::replay::ReplayLeftovers,
+) -> Result<u64> {
+    let mut released = 0;
+    for (recipient, claim) in &left.pages {
+        released += sqlx::query_scalar::<_, i64>(
+            "SELECT northstar_offline_message_release_claims($1,$2,ARRAY(
+                 SELECT id FROM offline_messages
+                  WHERE recipient_id=$1 AND delivery_claim_id=$2
+             ))",
+        )
+        .bind(recipient)
+        .bind(claim)
+        .fetch_one(pool)
+        .await?;
+    }
+    // Last, because the next replay of this resource starts with it.
+    for lease in &left.leases {
+        release_lease(pool, lease.recipient_id, &lease.resource, lease.owner_token).await?;
+    }
+    Ok(u64::try_from(released)?)
 }
 
 /// Complete a live (unclaimed) or replay (fenced) C2S delivery only after the

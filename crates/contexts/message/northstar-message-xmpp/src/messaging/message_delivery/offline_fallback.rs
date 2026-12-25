@@ -46,6 +46,8 @@ pub(super) async fn finish<S: MessageSession>(
             if push_after_commit {
                 return Ok(Some(S::Action::none()));
             }
+            // The targets were chosen before the row was committed.
+            state.offer_stored_message(recipient.id, policy.to);
             // This check precedes the Push call; a provider request
             // already in flight cannot be recalled by a later transition.
             if quiet {
@@ -132,6 +134,7 @@ pub(super) async fn finish<S: MessageSession>(
                         }
                         OfflineAdmissionOutcome::Stored => {
                             *stored_offline = true;
+                            state.offer_stored_message(recipient.id, policy.to);
                             if let Some(error) = offline.push_error {
                                 state.personal_message_telemetry().post_accept_failed();
                                 tracing::warn!(?error, recipient_id = %recipient.id, %recipient_stable_id, "offline message was accepted but push notification failed");

@@ -1,5 +1,6 @@
 //! Root construction and shared adapters for PEP send-last and PubSub notification delivery.
 
+use crate::node::adapters::suspended_streams::SuspendedStreams;
 use crate::node::FederationRouter;
 use crate::node::ServerNode;
 use anyhow::Result;
@@ -26,7 +27,10 @@ pub(crate) struct PepLastItemsAdapters {
     remote_sender: ClusterNodeDelivery,
     federation: FederationRouter,
     policy: EffectiveFederationPolicy,
+    suspended: SuspendedStreams,
 }
+
+northstar_stream::delegate_away_streams!(PepLastItemsAdapters, suspended);
 
 impl ServerNode {
     pub(crate) fn pep_last_items_context(
@@ -52,6 +56,7 @@ impl ServerNode {
             remote_sender: self.cluster.node_delivery(),
             federation: self.federation.federation_outbox.clone(),
             policy: self.federation.effective_policy.clone(),
+            suspended: self.suspended_streams(),
         }
     }
 }

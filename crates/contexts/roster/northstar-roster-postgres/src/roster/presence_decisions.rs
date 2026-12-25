@@ -292,9 +292,11 @@ async fn probe_in_snapshot(
     {
         return Ok(ProbeDecision::Silent);
     }
-    let subscribed = roster_item(&mut **transaction, query.owner.id, &requester.bare())
-        .await?
-        .is_some_and(|item| matches!(item.2.as_str(), "from" | "both"));
+    // An account is subscribed to its own presence without a roster item.
+    let subscribed = same_account
+        || roster_item(&mut **transaction, query.owner.id, &requester.bare())
+            .await?
+            .is_some_and(|item| matches!(item.2.as_str(), "from" | "both"));
     let mut directed_authority = None;
     let mut any_available = false;
     let mut deliveries = Vec::new();

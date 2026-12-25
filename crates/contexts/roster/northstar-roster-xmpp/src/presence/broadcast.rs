@@ -1,5 +1,6 @@
 use super::availability::broadcast_directed_unavailable;
 use super::PresenceSession;
+use crate::away_presence::away_recipients;
 use crate::exact_presence::{ExactPresenceHost, PresenceEffect};
 use anyhow::Result;
 use northstar_roster_application::probe_decision::{BroadcastFacts, PresenceRoute};
@@ -62,6 +63,18 @@ async fn capture_broadcast_audience<S: PresenceSession>(session: &S) -> Result<B
     let mut siblings = host
         .capture_presence_routes(actor.bare_jid(), &user, true)
         .await?;
+    let away = away_recipients(
+        host,
+        &[actor.bare_jid()],
+        siblings.iter(),
+        &actor.full_jid,
+        false,
+    )
+    .await;
+    siblings.extend(
+        away.into_iter()
+            .filter(|route| route.exact.full_jid != actor.full_jid),
+    );
     if !siblings
         .iter()
         .any(|route| route.exact.connection_id == actor.connection_id)
@@ -107,13 +120,19 @@ pub(crate) async fn broadcast_presence<S: PresenceSession>(
     let effect = PresenceEffect::Broadcast {
         source_epoch: session.presence_broadcast_epoch(),
     };
+    // Only the new resource asks who is there. The others know, or are told when it changes.
+    let own_route: Vec<_> = siblings
+        .iter()
+        .filter(|route| route.exact.connection_id == actor.connection_id)
+        .cloned()
+        .collect();
     let audience_result = broadcast_audience(
         session,
         &actor,
         roster,
         &rewritten,
         first_available,
-        &siblings,
+        &own_route,
         effect,
     )
     .await;
@@ -139,6 +158,12 @@ pub(crate) async fn broadcast_presence<S: PresenceSession>(
 
     if kind == "unavailable" {
         broadcast_directed_unavailable(session, &rewritten, from).await;
+    } else if first_available {
+        // An account is subscribed to its own presence (RFC 6121 section 4.2.2), so a new
+        // resource is told which others there are.
+        session
+            .presence_send_current(actor.bare_jid(), &actor.full_jid)
+            .await;
     }
 
     audience_result

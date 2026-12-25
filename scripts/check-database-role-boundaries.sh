@@ -793,6 +793,11 @@ for capability in northstar_sm_record_roster_version northstar_sm_claimed_roster
   require_manifest_workload "$capability" runtime \
     "the stream roster version must stay in the runtime allowlist: $capability"
 done
+# Migration 0268: the queue of a suspended resource is runtime.
+require_manifest_workload northstar_sm_queue_append_resource runtime \
+  "the queue of a suspended resource must stay in the runtime allowlist"
+require_manifest_workload northstar_sm_account_streams runtime \
+  "the list of the streams of an account must stay in the runtime allowlist"
 # Migration 0255: the administrator password reset is runtime.
 require_manifest_workload northstar_user_reset_password_api runtime \
   "the administrator password reset must stay in the runtime allowlist"

@@ -28,7 +28,7 @@ test('production federation caller and origin-specific adapter are wired', () =>
   });
 });
 test('comments, literals and unrelated functions do not spoof caller wiring', () => {
-  const missing = baseline.inbound.replace('        history_committed,\n    )\n    .await?;', '        false,\n    )\n    .await?;');
+  const missing = baseline.inbound.replace('            history_committed,\n        )\n        .await?;', '            false,\n        )\n        .await?;');
   const decoys = '\n// DirectMessageRouter::route_federated(&FederatedDirectRoute(state), request, history_committed);\n'
     + '/* outer /* nested */ DirectMessageRouter::route_federated(&FederatedDirectRoute(state), request, history_committed); */\n'
     + 'const DECOY: &str = r##"DirectMessageRouter::route_federated(&FederatedDirectRoute(state), request, history_committed);"##;\n'
@@ -42,7 +42,7 @@ test('irrelevant strings, nested comments and character braces are masked', () =
   });
 });
 
-rejectsMutation('caller cannot drop committed history', 'inbound', '        history_committed,\n    )\n    .await?;', '        false,\n    )\n    .await?;', /committed-history input/);
+rejectsMutation('caller cannot drop committed history', 'inbound', '            history_committed,\n        )\n        .await?;', '            false,\n        )\n        .await?;', /committed-history input/);
 rejectsMutation('caller cannot resume inline enqueue', 'inbound', 'let outcome = DirectMessageRouter::route_federated(', 'target.sender.try_send(annotated.clone());\n    let outcome = DirectMessageRouter::route_federated(', /regained inline/);
 rejectsMutation('queue telemetry cannot switch to C2S', 'adapter', 'self.0.record_s2s_online_accept(durable);', 'self.0.personal_message_telemetry().online_queue_result(true, durable);', /must not record C2S/);
 rejectsMutation('host queue telemetry cannot switch to C2S', 'host', hostQueueTelemetry, 'self.personal_message_telemetry().online_queue_result(true, durable);', /federation queue telemetry/);

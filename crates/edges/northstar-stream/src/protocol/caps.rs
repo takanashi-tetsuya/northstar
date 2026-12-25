@@ -755,6 +755,21 @@ pub fn wants_pep_node<H: SessionCapsHost>(state: &H, target: &str, node: &str) -
         .is_some_and(|summary| summary.wants_node(node))
 }
 
+/// Whether a resource without a connection asked for notifications of the node with its last
+/// `presence`. Unknown capabilities ask for nothing.
+pub fn presence_wants_pep_node<H: SessionCapsHost>(
+    state: &H,
+    full_jid: &str,
+    presence: &str,
+    node: &str,
+) -> bool {
+    roxmltree::Document::parse(presence)
+        .ok()
+        .and_then(|presence| observed_caps_key(presence.root_element(), full_jid))
+        .and_then(|key| state.caps_cache().query(&key, state.caps_now()))
+        .is_some_and(|summary| summary.wants_node(node))
+}
+
 /// Select available local resources interested in notifications for this PEP node.
 pub fn available_resources_wanting_pep_node<H: SessionCapsHost>(
     state: &H,

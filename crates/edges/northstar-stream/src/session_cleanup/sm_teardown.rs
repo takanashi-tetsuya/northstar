@@ -85,21 +85,19 @@ where
             tracing::warn!(sm_session_id = %snapshot.session_id, "discarded invalid durable SM teardown JID");
             anyhow::bail!("invalid durable SM teardown JID");
         };
-        let audience = self
-            .unavailable
-            .capture(TerminalPresenceRequest {
-                owner_id: snapshot.user_id,
-                owner: TerminalOwner::Suspended {
-                    session_id: snapshot.session_id,
-                    deadline: snapshot.presence_deadline,
-                },
-                full_jid: &full_jid,
-                active_privacy_list: snapshot.active_privacy_list,
-                available: snapshot.available,
-                directed: snapshot.directed_presence,
-                local_domain: "",
-            })
-            .await;
+        let request = || TerminalPresenceRequest {
+            owner_id: snapshot.user_id,
+            owner: TerminalOwner::Suspended {
+                session_id: snapshot.session_id,
+                deadline: snapshot.presence_deadline,
+            },
+            full_jid: &full_jid,
+            active_privacy_list: snapshot.active_privacy_list,
+            available: snapshot.available,
+            directed: snapshot.directed_presence,
+            local_domain: "",
+        };
+        let mut audience = self.unavailable.capture(request()).await;
         self.ports
             .fence_and_notify(&full_jid, snapshot.session_id)
             .await?;
@@ -146,6 +144,11 @@ where
         }
         if let Some(error) = first_error {
             return Err(error);
+        }
+        if self.unavailable.is_connected(&full_jid) {
+            // The client may have signed in again since: then its contacts have seen it
+            // come back, and only those who knew the old stream alone learn of its end.
+            audience = self.unavailable.capture(request()).await;
         }
         // Complete required durable effects first so their retry cannot
         // resend presence that already reached a transport.

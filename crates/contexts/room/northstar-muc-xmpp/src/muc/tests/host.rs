@@ -156,6 +156,23 @@ impl MucHost for Host {
         .then_some(current)
     }
 
+    fn local_muc_occupancy(
+        &self,
+        identity: LocalMucOccupantIdentity<'_>,
+    ) -> Option<Occupant<Self>> {
+        if identity.room_jid != ROOM_JID || identity.nick != "Bob" {
+            return None;
+        }
+        let current = occupant("Bob", "bob@local.test/phone");
+        muc_departure_identity_matches(
+            &current,
+            identity.full_jid,
+            current.connection_id,
+            identity.cluster_epoch,
+        )
+        .then_some(current)
+    }
+
     async fn publish_muc_cluster_private_message(
         &self,
         room: &str,
@@ -259,6 +276,7 @@ impl MucHost for Host {
         fn mix_service(&self) -> &MixService<Self::MixRepository>;
         fn session_entries_for(&self, jid: &str) -> Vec<(String, Self::Session)>;
         fn message_direct_mode(&self) -> DirectPostCommitMode;
+        fn offer_stored_message(&self, recipient_id: Uuid, to: &str);
         fn federation_outbox_policy(&self) -> northstar_federation_core::S2sOutboxPolicy;
         fn wake_federation_outbox(&self);
         fn admit_muc_pg_mutation(&self) -> Result<()>;

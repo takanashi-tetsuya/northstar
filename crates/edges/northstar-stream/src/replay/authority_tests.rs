@@ -26,13 +26,14 @@ impl ReplayAuthorityRepository for ReplayRepositoryFake {
         &self,
         session: &ReplaySession,
         authority: ReplayPageAuthority<'_>,
+        page_claim: Uuid,
         bind2: bool,
         ttl: i64,
     ) -> Result<AuthorizedReplayClaim> {
         {
             let mut calls = self.0.lock().unwrap();
             if let Some(script) = &mut calls.script {
-                return Ok(script.next_page());
+                return Ok(script.next_page(page_claim));
             }
             if let Some(cut) = &calls.authority_cut {
                 assert_eq!(session.route(), &*cut.route.lock().unwrap());
@@ -131,8 +132,6 @@ async fn all_replay_entries_release_only_the_suffix_after_authority_changes() {
                         service,
                         outbound,
                         target,
-                        false,
-                        true,
                         available,
                         epoch,
                         1,
@@ -152,7 +151,7 @@ async fn all_replay_entries_release_only_the_suffix_after_authority_changes() {
                 }
                 "recovery" => assert!(
                     !replay_after_cluster_reconciliation(
-                        service, outbound, target, false, available, epoch, 1, cutoff
+                        service, outbound, target, available, epoch, 1, cutoff
                     )
                     .await
                 ),

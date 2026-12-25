@@ -942,16 +942,13 @@ async fn muc_item_complete_follows_receipt() {
 
 #[tokio::test(start_paused = true)]
 async fn muc_lost_ack_never_counts_success() {
-    for (label, ack, expected) in [
-        ("acknowledged", Ok(true), None),
-        (
-            "lost claim",
-            Ok(false),
-            Some("cluster MUC outbox ACK lost its exact claim lease"),
-        ),
+    for (label, ack, delivered, expected) in [
+        ("acknowledged", Ok(true), 1, None),
+        ("lost claim", Ok(false), 0, None),
         (
             "ack failed",
             Err("ack storage failed"),
+            0,
             Some("ack storage failed"),
         ),
     ] {
@@ -984,7 +981,7 @@ async fn muc_lost_ack_never_counts_success() {
             assert!(!fixture.ports.calls().contains(&"retry"), "{label}");
         } else {
             assert!(futures::poll!(run.as_mut()).is_pending(), "{label}");
-            assert_eq!(fixture.ports.counters(), (1, 0), "{label}");
+            assert_eq!(fixture.ports.counters(), (delivered, 0), "{label}");
             heartbeat.succeeded();
             cancel.cancel();
             run.await.unwrap();

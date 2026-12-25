@@ -784,6 +784,10 @@ mod replay_ports {
             panic!("unexpected port call: release_unsent")
         }
 
+        async fn release_leftovers(&self, _: &ReplayLeftovers) -> Result<u64> {
+            panic!("unexpected port call: release_leftovers")
+        }
+
         #[allow(clippy::too_many_arguments)]
         async fn finish(&self, _session: &ReplaySession) -> Result<bool> {
             assert_eq!(

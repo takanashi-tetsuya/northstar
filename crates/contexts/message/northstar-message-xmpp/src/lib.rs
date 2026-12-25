@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+mod away_message;
 pub mod extdisco;
 pub mod federated_message;
 pub mod messaging;

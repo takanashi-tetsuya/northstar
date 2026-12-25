@@ -233,6 +233,7 @@ impl<H: BoshHost> BoshActor<H> {
         // The typed outcome records whether this actor owned cleanup or an SM
         // handoff already did; recoverable cleanup failures are observed by
         // ProtocolSession::finalize itself.
+        self.protocol.keep_unsent(&mut self.outbound).await;
         let _ = self.protocol.finalize().await;
         self.protocol.record_bosh_session_closed();
     }

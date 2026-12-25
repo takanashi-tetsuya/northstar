@@ -13,6 +13,10 @@ operators. This list contains all of them.
   could lock an account out by repeating wrong passwords for it. Addresses that
   the owner used in the last 30 days and FAST tokens are not affected by the
   failures of others, and one address can no longer try many accounts.
+- Deliver messages from an address that many people share, such as an office or a
+  VPN. In 0.2.0 the server refused everything that anybody there sent once 1,200
+  messages, typing notifications and read markers had come from the address
+  within a minute.
 - Log every refused login with the address, the account and the reason, for
   example for fail2ban. The default of `RUST_LOG` is now `info`.
 - **Changed default:** a new account needs an invitation
@@ -126,6 +130,51 @@ operators. This list contains all of them.
 - Do not show private messages inside a group as group messages in the web
   client, and send delivery receipts and other automatic answers only to
   contacts who may see your presence.
+- Deliver a message at once when it is sent at the moment the recipient comes
+  online. Without a cluster it stayed in the offline queue until the next
+  login, although the application was connected. Applications that sign in with
+  Bind 2 now also get, with their first presence, what was stored since they
+  signed in.
+- Deliver offline messages after a connection broke while it received them. A
+  client that came back within a minute got none of them until the login after
+  that. The end of a connection now frees them at once. Once a minute the
+  server also looks for stored messages whose recipient is connected, for
+  example after a crash of the server or when a client came back without
+  resuming its session.
+- Keep a client visible after it started again without resuming its session, as
+  a phone does when it closes an application. Five minutes later its contacts
+  saw it go offline and the members of its rooms saw it leave, although it was
+  connected. Its unconfirmed messages now arrive at the next login instead of
+  after those five minutes.
+- Resume a session (XEP-0198) when the client comes back before the server has
+  noticed that the old connection is dead, as after a change from Wi-Fi to the
+  mobile network. The server refused every such resumption.
+- Keep what a room or another server sends while a client has lost its
+  connection. A message or a presence that was on its way at that moment was
+  lost without a trace, and room messages from other servers were refused, so
+  that a room could remove the person (migration 0268).
+- Give a device that has lost its connection for a moment what the other
+  devices of the account get meanwhile: messages, copies of sent messages,
+  presence, changes of the contact list and of the block list, and PubSub
+  events such as bookmarks. It resumed its session and never knew that it had
+  missed them. Contacts who sign in during that time now see the device as
+  online, and so do the other devices of the account.
+- Tell a device that signs in which other devices of the account are online
+  (RFC 6121).
+- End a temporary room that nobody has been in for 24 hours. When the server was
+  killed while people were in it, the room stayed forever and kept its name.
+- Do not delay the events of all rooms for up to 30 seconds when a client
+  resumes its session while one of them is on its way to it.
+- Let a client start anew when it has missed something. When more waited for a
+  client than the server keeps, the rest was dropped, and the client could
+  resume its session and never knew. Strangers on other servers can fill at
+  most a quarter of that space.
+- Tell the devices of an account about each other's end when two of them
+  disconnect at the same moment.
+- Tell the rooms on other servers when a client leaves for good after it has
+  resumed its session once. It stayed in the list of the people in the room.
+- Send a room message to somebody who joins at the same moment. It could be
+  missing from both the history and the live messages.
 - Deliver receipts and read markers to a person who is offline. The sender got
   an error for each, and the ticks stayed missing.
 - Send the current presence when a contact on another server is accepted. It
@@ -196,7 +245,7 @@ operators. This list contains all of them.
   of a channel leaves it, and its lists and open invitations have a limit
   (migration 0263).
 - Limit the messages that a user can get from other servers: 200 an hour from
-  all strangers together, 150 of them from one server, and 3,600 from one
+  all strangers together, 150 of them from one domain, and 3,600 from one
   contact. Beyond that the sender gets an error; group chats that the user
   joined are not concerned.
 - Let strangers on other servers use only a quarter of the offline queue of a
@@ -210,7 +259,8 @@ operators. This list contains all of them.
   channel. A single participant could use up all of them. The invitations of
   somebody who is banned from the channel no longer work.
 - Ask before the web client trusts an old device of the own account that had no
-  keys at first and publishes some later.
+  keys at first and publishes some later. Such a device no longer stops
+  messages from being sent.
 - Deliver the error of a message that another Northstar server refused. It was
   dropped as malformed, so nobody learned that the address does not exist or
   that a limit was reached. A server that writes the namespace on every element

@@ -34,6 +34,7 @@ pub(super) fn commit_availability<H: SessionHost>(
     let first_available = now_available && !was_available;
     let previous_priority = session.priority.load(Ordering::Relaxed);
     let availability_generation = if was_available != now_available {
+        session.presence.available_since.begin();
         session
             .presence
             .availability_generation

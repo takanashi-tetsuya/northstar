@@ -64,29 +64,45 @@ impl<H: SessionHost> ProtocolSession<H> {
         defer_stanza(&mut self.csi.deferred, item)
     }
 
+    /// The client of a suspended stream believes that it misses nothing, so
+    /// what still waited for the transport joins the replay FIFO as if it had
+    /// been written. `false` when it does not fit, or when something has not
+    /// even found room in that queue: then the client has to start anew.
+    ///
+    /// A message with a source in the database is not taken: whoever owns it
+    /// there delivers it again.
+    pub(super) fn flush_unsent_into_sm(&mut self) -> bool {
+        let mut complete = !self.outbound.is_backpressured();
+        for item in std::mem::take(&mut self.unsent) {
+            if item.is_recoverable() {
+                continue;
+            }
+            if let Some(item) = self.csi_filter_outbound(item) {
+                complete = complete && self.try_append_suspended_sm_stanza(item.stanza);
+            }
+        }
+        complete = complete && self.flush_csi_deferred_into_sm();
+        if !complete {
+            tracing::warn!(
+                connection_id = %self.connection_id,
+                "an XEP-0198 stream cannot be resumed, because it had more to send than it may keep"
+            );
+        }
+        complete
+    }
+
     /// XEP-0352 only delays transient traffic while the client is inactive.
     /// When the stream is suspended for XEP-0198 resumption, the deferred
     /// items join the replay FIFO in their coalesced order, as if they had
     /// been written before the transport was lost, so a resumed client sees
     /// the latest presence instead of a stale one. They use the stanza, byte
-    /// and memory budget of a recorded stanza; whatever does not fit is
-    /// dropped, as every deferred item was before.
-    pub(super) fn flush_csi_deferred_into_sm(&mut self) {
-        let deferred = self.csi.deferred.drain_all();
-        let total = deferred.len();
-        let mut appended = 0;
-        for item in deferred {
-            if !self.try_append_suspended_sm_stanza(item.stanza) {
-                break;
-            }
-            appended += 1;
-        }
-        if appended < total {
-            tracing::warn!(
-                dropped = total - appended,
-                "XEP-0198 suspension dropped CSI-deferred stanzas past the replay budget"
-            );
-        }
+    /// and memory budget of a recorded stanza; `false` when they do not fit.
+    fn flush_csi_deferred_into_sm(&mut self) -> bool {
+        self.csi
+            .deferred
+            .drain_all()
+            .into_iter()
+            .all(|item| self.try_append_suspended_sm_stanza(item.stanza))
     }
 
     fn try_append_suspended_sm_stanza(&mut self, stanza: String) -> bool {

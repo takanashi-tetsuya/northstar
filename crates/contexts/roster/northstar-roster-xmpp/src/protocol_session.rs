@@ -569,6 +569,9 @@ impl<H: RosterSessionHost + PresenceRouting> PresenceHandlers for ProtocolSessio
             return Ok(reply.map_or(Action::None, Action::Send));
         }
 
+        if kind == "available" {
+            self.finish_replaced_streams(&from).await;
+        }
         // Serialize the local commit and MIX projection with route replacement.
         let mix_presence_epoch = Arc::clone(&self.presence.mix_presence_gate)
             .lock_owned()
@@ -627,8 +630,10 @@ impl<H: RosterSessionHost + PresenceRouting> PresenceHandlers for ProtocolSessio
         // Capture the PostgreSQL clock at the actual XEP-0160
         // availability transition. Roster/presence fanout below may wait
         // on a degraded cluster control plane; a later replay worker must
-        // not absorb messages inserted during those waits.
-        let offline_replay_cutoff = if newly_offline_eligible && !self.bind2_mam_catchup {
+        // not absorb messages inserted during those waits. A Bind 2 client
+        // that reads its archive gets the queue too: the bind emptied it, and
+        // what was stored since may have missed the client's archive query.
+        let offline_replay_cutoff = if newly_offline_eligible {
             match host.presence_service().replay_cutoff().await {
                 Ok(cutoff) => Some(cutoff),
                 Err(error) => {
@@ -668,15 +673,11 @@ impl<H: RosterSessionHost + PresenceRouting> PresenceHandlers for ProtocolSessio
                 .expect("a bound resource has availability state")
                 .clone();
             let generation = self.presence.availability_generation.clone();
-            let bind2_mam_catchup = self.bind2_mam_catchup;
-            let include_offline = offline_replay_cutoff.is_some();
             if let Err(error) = self.defer_after_transport("available-offline-replay", async move {
                 northstar_stream::replay::replay_newly_available_resource(
                     replay_service,
                     outbound,
                     replay_target,
-                    bind2_mam_catchup,
-                    include_offline,
                     available,
                     generation,
                     availability_generation,

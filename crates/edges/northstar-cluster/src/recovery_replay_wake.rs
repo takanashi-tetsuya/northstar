@@ -107,21 +107,8 @@ fn exact_replay_route_is_current(
     expected_generation: u64,
     live: bool,
 ) -> bool {
-    if !live {
-        return false;
-    }
-    sessions.get(full_jid).is_some_and(|current| {
-        current.connection_id == connection_id
-            && Arc::ptr_eq(&current.route_incarnation, &expected.route_incarnation)
-            && current.user_id == expected.user_id
-            && current.auth_generation == expected.auth_generation
-            && current.routable.load(Ordering::Acquire)
-            && current.lifecycle.load(Ordering::Acquire) == 0
-            && !current.disconnect.is_cancelled()
-            && current.available.load(Ordering::Acquire)
-            && current.priority.load(Ordering::Acquire) >= 0
-            && current.availability_generation.load(Ordering::Acquire) == expected_generation
-    })
+    live && expected.connection_id == connection_id
+        && replay::takes_offline_messages(sessions, full_jid, expected, expected_generation)
 }
 
 fn recovery_route_page_after(
@@ -148,9 +135,9 @@ fn recovery_route_page_after(
             continue;
         }
         // Ordinary presence replays an ineligible resource when it later
-        // becomes available/nonnegative. Bind2 MAM catch-up deliberately
-        // skips that replay, so retain its exact route for a bounded future
-        // recovery sweep even while it cannot accept delivery today.
+        // becomes available/nonnegative. The exact route of a Bind2 client
+        // also stays for a bounded future recovery sweep, even while it
+        // cannot accept delivery today.
         if (!route.available.load(Ordering::Acquire) || route.priority.load(Ordering::Acquire) < 0)
             && !route.bind2_mam_catchup
         {
@@ -408,7 +395,6 @@ where
                     replay_service,
                     replay_session.sender,
                     replay_target,
-                    replay_session.bind2_mam_catchup,
                     replay_session.available,
                     replay_session.availability_generation,
                     generation,
@@ -452,6 +438,7 @@ mod tests {
             sender: northstar_stream::outbound::OutboundSender::new(sender),
             available: Arc::new(AtomicBool::new(true)),
             availability_generation: Arc::new(AtomicU64::new(3)),
+            available_since: Default::default(),
             post_actions: northstar_session_application::post_actions::PostActionHandle::default(),
             recovery_replay_inflight_epoch: Arc::default(),
             recovery_replay_completed_epoch: Arc::default(),

@@ -13,6 +13,8 @@ pub enum PresenceEffect {
     ProbeResponse,
     /// The recipient lost its subscription. The resource may be on another node.
     Withdrawal,
+    /// The last presence of a resource whose stream is suspended.
+    SuspendedReplay,
 }
 
 /// What a contact on another server sees after a committed subscription change.
@@ -23,7 +25,7 @@ pub enum PeerPresence {
 }
 
 /// Exact-route operations supplied by the composition root.
-pub trait ExactPresenceHost: Send + Sync {
+pub trait ExactPresenceHost: northstar_stream::away_streams::AwayStreams {
     fn capture_presence_routes(
         &self,
         target: &str,
@@ -31,6 +33,8 @@ pub trait ExactPresenceHost: Send + Sync {
         available_only: bool,
     ) -> impl Future<Output = Result<Vec<PresenceRoute>>> + Send;
 
+    /// A route that has lost its connection may have a suspended stream, which then
+    /// keeps the stanza.
     fn send_presence_route(
         &self,
         source: &RosterActor,

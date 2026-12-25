@@ -52,7 +52,7 @@ The default policies are:
 | Registration | One attempt per window | Strict IP policy and invitation validation when enabled |
 | Login/SASL | Five failures per address and account | One address waits after 20 failures over all accounts, one account after 50 over all addresses; addresses the account used in the last 30 days and FAST tokens answer only for the pair |
 | Password/account change | Three attempts | Separate high-value-operation policy |
-| Any message stanza of a client, once for each started 16 KiB | 240 per window and account (`ABUSE_MESSAGE_FREE_BURST`); delivery receipts have the same allowance again | Operation `n` after the burst costs `n^2 * base` |
+| Any message stanza of a client, once for each started 16 KiB | 240 per window and account (`ABUSE_MESSAGE_FREE_BURST`; from 4,096 on there is no limit, because no more are counted); delivery receipts have the same allowance again | Operation `n` after the burst costs `n^2 * base` |
 | Report | No free attempt | Proof-of-work starts at twice the base factor |
 | Appeal | No free attempt | Eight times the base factor and at least a 15-second wait |
 
@@ -64,7 +64,10 @@ one step at a time rather than resetting an actor abruptly.
 Authenticated traffic is account/device-behavior primary. A shared IP signal is
 diluted 20:1, cannot copy an account penalty or hard wait to another account,
 and is excluded from the single-use challenge sequence. This preserves a
-high-volume circuit breaker while avoiding ordinary NAT-wide lockouts.
+high-volume circuit breaker while avoiding ordinary NAT-wide lockouts. At most
+4,096 events are counted for one actor in a window, so for messages the address
+acts only with an `ABUSE_MESSAGE_FREE_BURST` of up to 204; with the default of
+240 every account is held at its own allowance, however many share an address.
 Registration remains intentionally IP-primary.
 
 ## Standards-compatible fallback and capable clients

@@ -10762,6 +10762,48 @@ expect_insufficient_privilege "$runtime_role" "$runtime_password" \
   "0254 runtime reads the roster version column directly" \
   "SELECT roster_version FROM public.sm_resume_sessions"
 
+# Migration 0268 (suspended resource queue): two pinned runtime definers. One
+# finds the stream of a resource and appends within the limits of 0182, the
+# other lists the streams of an account.
+sm_resource_queue_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT COALESCE(pg_catalog.bool_and(
+         routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND (SELECT pg_catalog.bool_and(
+                   pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+                   = (other.name='northstar_runtime'))
+            FROM pg_catalog.unnest(ARRAY[
+                   'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+                 ]::pg_catalog.text[]) AS other(name))),FALSE)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid IN (
+         pg_catalog.to_regprocedure(
+           'public.northstar_sm_queue_append_resource(uuid,text,text,text,uuid,text,boolean,bigint,bigint)'),
+         pg_catalog.to_regprocedure(
+           'public.northstar_sm_account_streams(text[],uuid[],boolean)'))
+HAVING pg_catalog.count(*)=2;
+PSQL
+)
+[[ "$sm_resource_queue_ok" == 't' ]] \
+  || fail '0268 suspended resource queue has other than exact runtime-only definers'
+sm_resource_queue_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+SELECT public.northstar_sm_queue_append_resource(
+         '00000000-0000-4000-8000-000000000268','nobody@ci.northstar.invalid/x',
+         'peer@ci.northstar.invalid',NULL,
+         '00000000-0000-4000-8000-000000000269','<message/>',TRUE,16,65536) = 'absent'
+   AND public.northstar_sm_queue_append_resource(
+         NULL,'nobody@ci.northstar.invalid/x','peer@ci.northstar.invalid',NULL,
+         '00000000-0000-4000-8000-000000000269','<message/>',TRUE,16,65536) IS NULL
+   AND NOT EXISTS (SELECT 1 FROM public.northstar_sm_account_streams(
+         ARRAY['nobody'],ARRAY[]::pg_catalog.uuid[],TRUE));
+PSQL
+)
+[[ "$sm_resource_queue_walk_ok" == 't' ]] \
+  || fail "0268 runtime suspended resource queue calls failed: $sm_resource_queue_walk_ok"
+
 # Migration 0255 (administrator password reset): one pinned runtime definer
 # that acts only with the administrator's own live API session bearer.
 admin_password_reset_acl_failures=$(control_psql --dbname="$database_name" \

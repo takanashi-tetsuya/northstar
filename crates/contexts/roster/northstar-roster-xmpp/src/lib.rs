@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod avatar_presence;
+mod away_presence;
 pub mod blocking;
 pub mod deleted_account;
 pub mod fanout;

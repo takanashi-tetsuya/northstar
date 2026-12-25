@@ -24,6 +24,7 @@ fn retry_depends_on_eligible_routes_and_policy_suppression() {
 
 mod routing {
     use super::super::*;
+    use northstar_stream::away_streams::{AwayStream, TestAwayStreams};
     use northstar_stream::local_routes::{
         notification_admission::NotificationHandoff, session::test_online_session,
     };
@@ -46,6 +47,7 @@ mod routing {
         answers: Vec<NotificationHandoff>,
         sent: Mutex<Vec<Sent>>,
         allow: bool,
+        away: TestAwayStreams,
     }
 
     impl Ports {
@@ -55,6 +57,7 @@ mod routing {
                 answers: answers.to_vec(),
                 sent: Mutex::default(),
                 allow: true,
+                away: TestAwayStreams::default(),
             }
         }
 
@@ -72,6 +75,8 @@ mod routing {
             Ok(self.allow)
         }
     }
+
+    northstar_stream::delegate_away_streams!(Ports, away);
 
     impl PubSubNotificationPorts for Ports {
         async fn remote_nodes(&self, _: &str) -> Result<Vec<String>> {
@@ -176,6 +181,40 @@ mod routing {
         assert!(bound.try_recv().is_err());
         assert!(hidden.try_recv().is_err());
         assert!(laptop.try_recv().is_ok());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_notification_waits_for_the_suspended_resources() {
+        let stream = |resource: &str, priority| AwayStream {
+            account_id: Uuid::from_u128(7),
+            connection_id: Uuid::new_v4(),
+            full_jid: format!("{BARE}/{resource}"),
+            suspended: true,
+            available: true,
+            priority,
+            ..AwayStream::default()
+        };
+        for connected in [false, true] {
+            let sessions = LocalSessionTable::default();
+            let _laptop =
+                connected.then(|| resource(&sessions, "laptop", true, 5, SessionShowState::Online));
+            let mut ports = Ports::new(&[], &[]);
+            ports.away.streams = vec![stream("phone", 0), stream("hidden", -1)];
+            let delivery = delivery(&sessions, ports);
+            for (recipient, kept) in [
+                (BARE.to_owned(), "phone"),
+                (format!("{BARE}/hidden"), "hidden"),
+            ] {
+                delivery
+                    .route_children(&recipient, EVENT, None, Uuid::from_u128(4))
+                    .await
+                    .unwrap();
+                let got = delivery.ports.away.take_kept();
+                assert_eq!(got.len(), 1);
+                assert_eq!(got[0].0, format!("{BARE}/{kept}"));
+                assert!(got[0].1.contains(EVENT));
+            }
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]

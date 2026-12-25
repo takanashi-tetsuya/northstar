@@ -1,8 +1,10 @@
 use super::current::cluster_authority;
+use crate::away_presence::offer_presence;
 use crate::PresenceDeliveryHost;
 use anyhow::Result;
 use northstar_roster_application::privacy::PrivacyStanzaKind;
 use northstar_roster_core::PresenceAccount;
+use northstar_stream::away_streams::open_connections;
 use northstar_stream::local_routes::pending_subscription::{
     deliver_pending_subscription, LiveSubscription, PendingSubscriptionKey,
 };
@@ -19,13 +21,13 @@ pub async fn deliver_subscription_presence<H: PresenceDeliveryHost>(
     stanza: &str,
     pending: Option<PendingSubscriptionKey>,
 ) -> Result<()> {
-    let mut targets = host.session_entries_for(recipient_bare);
+    let sessions = host.session_entries_for(recipient_bare);
     // RFC 6121 subscription-related presence is delivered to
     // available resources independently of roster interest.
     // `roster_requested` gates roster pushes only; using it here
     // can drop the approval on the exact resource that just sent
     // the subscription request after reconnecting.
-    targets.retain(|(_, session)| {
+    let targets = sessions.iter().filter(|(_, session)| {
         session.user_id == recipient.id
             && session.auth_generation == recipient.auth_generation
             && session.available.load(Ordering::Acquire)
@@ -34,15 +36,15 @@ pub async fn deliver_subscription_presence<H: PresenceDeliveryHost>(
     for (target_full, session) in targets {
         let epoch = session.availability_generation.load(Ordering::Acquire);
         if host
-            .privacy_allows_session(&session, owner_bare, PrivacyStanzaKind::PresenceIn)
+            .privacy_allows_session(session, owner_bare, PrivacyStanzaKind::PresenceIn)
             .await?
         {
-            let delivery = set_to(stanza, &target_full);
+            let delivery = set_to(stanza, target_full);
             if let Some(key) = &pending {
-                deliver_pending_subscription(&session, epoch, key.clone(), live.clone(), || {
+                deliver_pending_subscription(session, epoch, key.clone(), live.clone(), || {
                     host.send_presence_if_owner_current(
-                        &target_full,
-                        &session,
+                        target_full,
+                        session,
                         recipient.id,
                         recipient.auth_generation,
                         &session.sender,
@@ -60,6 +62,8 @@ pub async fn deliver_subscription_presence<H: PresenceDeliveryHost>(
         cluster_authority(owner, recipient),
     )
     .await;
+    let connections = open_connections(&sessions);
+    offer_presence(host, recipient_bare, &connections, owner_bare, stanza).await;
     Ok(())
 }
 
@@ -74,18 +78,15 @@ pub async fn deliver_subscription_approval<H: PresenceDeliveryHost>(
     skip_full: Option<&str>,
 ) -> Result<()> {
     let current = skip_full;
-    for (jid, session) in
-        host.session_entries_for(recipient_bare)
-            .into_iter()
-            .filter(|(_, session)| {
-                session.user_id == recipient.id
-                    && session.auth_generation == recipient.auth_generation
-                    && session.available.load(Ordering::Acquire)
-            })
-    {
+    let sessions = host.session_entries_for(recipient_bare);
+    for (jid, session) in sessions.iter().filter(|(_, session)| {
+        session.user_id == recipient.id
+            && session.auth_generation == recipient.auth_generation
+            && session.available.load(Ordering::Acquire)
+    }) {
         if current != Some(jid.as_str())
             && host
-                .privacy_allows_session(&session, owner_bare, PrivacyStanzaKind::PresenceIn)
+                .privacy_allows_session(session, owner_bare, PrivacyStanzaKind::PresenceIn)
                 .await?
         {
             let _ = session.sender.try_send(approved.to_owned());
@@ -97,5 +98,7 @@ pub async fn deliver_subscription_approval<H: PresenceDeliveryHost>(
         cluster_authority(owner, recipient),
     )
     .await;
+    let connections = open_connections(&sessions);
+    offer_presence(host, recipient_bare, &connections, owner_bare, approved).await;
     Ok(())
 }

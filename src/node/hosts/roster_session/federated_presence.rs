@@ -4,7 +4,7 @@ use northstar_cluster::{
     presence_routing::{FederatedPresenceOwner, FederatedPresenceRequest},
     ExactControlKind,
 };
-use northstar_roster_application::probe_decision::{PresenceRoute, ProbeStatus};
+use northstar_roster_application::probe_decision::{PresenceHandoff, PresenceRoute};
 use northstar_roster_core::PresenceAccount;
 use northstar_roster_xmpp::{
     exact_presence::ExactPresenceHost, FederatedPresenceEffect, FederatedPresenceHandoff,
@@ -25,7 +25,7 @@ impl FederatedPresenceOwnerHost for ServerNode {
         account: &PresenceAccount,
         request: FederatedPresenceHandoff<'_>,
         routes: &[PresenceRoute],
-    ) -> Result<Option<ProbeStatus>> {
+    ) -> Result<PresenceHandoff> {
         let (kind, pending_created_at_micros) = match request.effect {
             FederatedPresenceEffect::Forward {
                 pending_created_at_micros,
@@ -58,5 +58,17 @@ impl FederatedPresenceOwnerHost for ServerNode {
                 routes,
             )
             .await
+    }
+    async fn send_to_presence_peer(&self, remote_peer: &str, stanza: String) -> bool {
+        self.federation
+            .federation_outbox
+            .admit(
+                northstar_federation_core::FederationAdmission::server_assigned(
+                    remote_peer,
+                    stanza,
+                ),
+            )
+            .await
+            .is_admitted()
     }
 }

@@ -9,6 +9,7 @@ import hmac
 import os
 import socket
 import ssl
+import struct
 import time
 import xml.etree.ElementTree as ET
 
@@ -37,7 +38,9 @@ def decrypted(message):
 
 
 class Client:
-    def __init__(self, username, password, domain, address=("127.0.0.1", 5223), context=None):
+    def __init__(
+        self, username, password, domain, address=("127.0.0.1", 5223), context=None, resource=None
+    ):
         self.handled = 0
         self.managed = False
         self.requests = 0
@@ -50,8 +53,10 @@ class Client:
         self.open()
         self.authenticate(username, password)
         self.open()
+        named = f"<resource>{resource}</resource>" if resource else ""
         self.write(
-            "<iq type='set' id='bind'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></iq>"
+            "<iq type='set' id='bind'>"
+            f"<bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'>{named}</bind></iq>"
         )
         bound = self.read()
         assert bound.get("type") == "result", ET.tostring(bound).decode()
@@ -151,6 +156,13 @@ class Client:
         self.write(f"<iq type='set' id='request' to='{self.domain}'>{payload}</iq>")
         return self.answer()
 
+    def ping(self):
+        """The server answers after it has processed everything sent before."""
+        self.write(
+            f"<iq type='get' id='request' to='{self.domain}'><ping xmlns='urn:xmpp:ping'/></iq>"
+        )
+        return self.answer()
+
     def answer(self):
         return self.wait(
             lambda element: element.tag == f"{CLIENT}iq" and element.get("id") == "request"
@@ -188,6 +200,12 @@ class Client:
     def settle(self, seconds=3):
         """Answers what the server still asks."""
         self.wait(lambda _: False, seconds)
+
+    def abort(self):
+        """The network is gone: no closing tag, and what is on the way is lost."""
+        reset = struct.pack("ii", 1, 0)
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, reset)
+        self.socket.close()
 
     def close(self):
         self.write("</stream:stream>")

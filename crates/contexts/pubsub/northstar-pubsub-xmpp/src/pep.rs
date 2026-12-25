@@ -74,6 +74,28 @@ pub trait PepAudienceRouting: Sync {
     /// The resources of `bare_jid` whose entity capabilities, as last seen, ask for notifications
     /// of `node`.
     fn pep_interested_resources(&self, bare_jid: &str, node: &str) -> Vec<String>;
+    /// The resources of `bare_jid` with a suspended stream that asked for notifications of
+    /// `node`. Their clients do not ask for the node again when they come back.
+    fn pep_suspended_resources_wanting(
+        &self,
+        bare_jid: &str,
+        node: &str,
+    ) -> impl std::future::Future<Output = Vec<String>> + Send;
+}
+
+/// The suspended resources of the account of `session` that want `node`.
+pub(crate) async fn suspended_resources<S: PepSession>(
+    session: &S,
+    owner: &PubSubAccount,
+    node: &str,
+) -> Vec<String> {
+    let Ok(owner) = canonical_account_jid(&owner.username, session.pep_local_domain()) else {
+        return Vec::new();
+    };
+    session
+        .pep_audience_routing()
+        .pep_suspended_resources_wanting(&owner, node)
+        .await
 }
 
 /// What a client session provides to the PEP handlers.

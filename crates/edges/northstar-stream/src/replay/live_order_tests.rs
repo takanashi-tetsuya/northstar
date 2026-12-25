@@ -9,17 +9,34 @@ use std::{collections::VecDeque, sync::Mutex};
 
 /// Pages of offline messages, and what happens before each one is handed over.
 pub(super) struct ReplayScript {
+    /// How many times another connection still has the claims.
+    pub(super) claimed_elsewhere: usize,
     pages: VecDeque<Vec<u128>>,
     pub(super) before_send: Box<dyn FnMut(u128) -> Result<bool> + Send>,
 }
 
 impl ReplayScript {
-    pub(super) fn next_page(&mut self) -> AuthorizedReplayClaim {
+    pub(super) fn pages(
+        pages: &[&[u128]],
+        before_send: impl FnMut(u128) -> Result<bool> + Send + 'static,
+    ) -> Self {
+        Self {
+            claimed_elsewhere: 0,
+            pages: pages.iter().map(|page| page.to_vec()).collect(),
+            before_send: Box::new(before_send),
+        }
+    }
+
+    pub(super) fn next_page(&mut self, claim_token: Uuid) -> AuthorizedReplayClaim {
+        if self.claimed_elsewhere > 0 {
+            self.claimed_elsewhere -= 1;
+            return AuthorizedReplayClaim::PendingClaims;
+        }
         let Some(page) = self.pages.pop_front() else {
             return AuthorizedReplayClaim::Empty;
         };
         AuthorizedReplayClaim::Claimed(AuthorizedReplayPage {
-            claim_token: authority::CLAIM_TOKEN,
+            claim_token,
             policy_version: ReplayPolicyVersion("current".to_owned()),
             messages: page
                 .into_iter()
@@ -53,10 +70,9 @@ impl Login {
         let outbound = OutboundSender::new(queue);
         let sender = outbound.clone();
         let calls = Arc::new(Mutex::new(ReplayCalls {
-            script: Some(ReplayScript {
-                pages: pages.iter().map(|page| page.to_vec()).collect(),
-                before_send: Box::new(move |id| before_send(&sender, id)),
-            }),
+            script: Some(ReplayScript::pages(pages, move |id| {
+                before_send(&sender, id)
+            })),
             ..ReplayCalls::default()
         }));
         Self {
@@ -86,8 +102,6 @@ impl Login {
             self.service(),
             self.outbound.clone(),
             target,
-            false,
-            true,
             Arc::new(AtomicBool::new(true)),
             Arc::new(AtomicU64::new(1)),
             1,
@@ -159,7 +173,6 @@ async fn live_messages_follow_every_offline_message_of_each_replay() {
                         service,
                         outbound,
                         target,
-                        false,
                         available,
                         epoch,
                         1,
@@ -207,14 +220,8 @@ async fn a_live_message_that_the_replay_also_claims_is_queued_once() {
             .map(|item| item.c2s_delivery().unwrap())
             .map(|delivery| (delivery.message_id.as_u128(), delivery.claim_id))
             .collect();
-        assert_eq!(
-            queued,
-            [
-                (1, Some(authority::CLAIM_TOKEN)),
-                (2, Some(authority::CLAIM_TOKEN)),
-                (3, None)
-            ]
-        );
+        let (_, page) = login.outbound.replay_record().take().pages[0];
+        assert_eq!(queued, [(1, Some(page)), (2, Some(page)), (3, None)]);
     })
     .await;
 }
@@ -351,6 +358,103 @@ async fn a_bind2_catch_up_holds_no_live_message() {
         let mut login = Login::new(16, &[&[1]], live_beside);
         replay_bind2_offline(login.service(), login.outbound.clone(), login.target()).await;
         assert_eq!(login.queued(), [101, 1]);
+    })
+    .await;
+}
+
+/// The connection before this one still has the messages when the client is
+/// back, and gives them up a moment later.
+#[tokio::test(start_paused = true)]
+async fn messages_that_the_last_connection_gives_up_late_still_arrive() {
+    for entry in ["login", "resume"] {
+        for (refusals, expected) in [(1, vec![1, 2]), (4, vec![1, 2]), (5, vec![])] {
+            bounded(async {
+                let mut login = Login::new(16, &[&[1, 2]], |_, _| Ok(true));
+                login
+                    .calls
+                    .lock()
+                    .unwrap()
+                    .script
+                    .as_mut()
+                    .unwrap()
+                    .claimed_elsewhere = refusals;
+                let started = tokio::time::Instant::now();
+                match entry {
+                    "login" => login.replay(login.target()).await,
+                    _ => {
+                        replay_resumed_offline(
+                            login.service(),
+                            login.outbound.clone(),
+                            login.target(),
+                            Arc::new(AtomicBool::new(true)),
+                            Arc::new(AtomicU64::new(1)),
+                            1,
+                        )
+                        .await
+                    }
+                }
+                assert_eq!(login.queued(), expected, "{entry}, {refusals}");
+                assert!(started.elapsed() < Duration::from_secs(11), "{entry}");
+                let calls = login.calls.lock().unwrap();
+                assert_eq!(calls.releases, calls.acquisitions.len(), "{entry}");
+            })
+            .await;
+        }
+    }
+}
+
+/// A client that has left does not take the messages of its successor.
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_ends_stops_waiting_for_claims() {
+    bounded(async {
+        let mut login = Login::new(16, &[&[1]], |_, _| Ok(true));
+        login
+            .calls
+            .lock()
+            .unwrap()
+            .script
+            .as_mut()
+            .unwrap()
+            .claimed_elsewhere = 1;
+        let replay = login.replay(login.target());
+        let leave = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            login.outbound.disconnect_backpressured_transport();
+        };
+        tokio::join!(replay, leave);
+        assert!(login.queued().is_empty());
+        assert_eq!(login.calls.lock().unwrap().acquisitions.len(), 1);
+    })
+    .await;
+}
+
+/// The connection ends while its queue is full: what the replay still holds is
+/// on record, so that the next connection need not wait until it expires.
+#[tokio::test(start_paused = true)]
+async fn a_stopped_replay_leaves_a_record_of_its_lease_and_claims() {
+    bounded(async {
+        let mut login = Login::new(2, &[&[1, 2, 3, 4]], |_, _| Ok(true));
+        let replay = login.replay(login.target());
+        assert!(tokio::time::timeout(Duration::from_secs(1), replay)
+            .await
+            .is_err());
+        assert_eq!(login.queued(), [1, 2]);
+        let left = login.outbound.replay_record().take();
+        let [lease] = &left.leases[..] else {
+            panic!("one replay holds one lease");
+        };
+        assert_eq!(lease.recipient_id, Uuid::from_u128(901));
+        assert_eq!(lease.resource, "Phone");
+        assert_eq!(left.pages.len(), 1);
+
+        // One that comes to its end has given up its lease. The messages that
+        // the transport has not taken yet still have the claim of their page.
+        let mut login = Login::new(2, &[&[1, 2]], |_, _| Ok(true));
+        login.replay(login.target()).await;
+        let claim = login.transport.try_recv().unwrap().c2s_delivery().unwrap();
+        let left = login.outbound.replay_record().take();
+        assert_eq!(left.leases, []);
+        assert_eq!(left.pages[0], (claim.recipient_id, claim.claim_id.unwrap()));
     })
     .await;
 }

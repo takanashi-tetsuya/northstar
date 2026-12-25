@@ -3,6 +3,7 @@ use anyhow::Result;
 use northstar_roster_core::{ExactPresenceRoute, PresenceAccount, RosterActor};
 use northstar_xep_0016::PrivacyStanzaKind;
 use std::future::Future;
+use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PresenceRoute {
@@ -78,6 +79,15 @@ pub enum ProbeStatus {
     Unsubscribed,
     Unavailable,
     Available,
+}
+
+/// What the owners of the selected connections did with a presence stanza.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PresenceHandoff {
+    /// The answer to a probe.
+    pub status: Option<ProbeStatus>,
+    /// The selected connections of this node that ended before they took the stanza.
+    pub missed: Vec<Uuid>,
 }
 
 impl ProbeDecision {

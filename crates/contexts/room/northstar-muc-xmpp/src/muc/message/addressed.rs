@@ -42,7 +42,7 @@ pub(crate) async fn send_addressed(
     kind: AddressedDeliveryKind<'_>,
     federated: bool,
 ) -> Result<()> {
-    if let Some(recipient) = host.local_muc_occupant_exact(route.identity(room)) {
+    if let Some(recipient) = host.local_muc_occupancy(route.identity(room)) {
         let visible_peer = match kind {
             AddressedDeliveryKind::Private { sender_nick } => {
                 format!("{room}/{sender_nick}")

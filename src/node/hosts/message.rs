@@ -16,6 +16,9 @@ use northstar_room_core::{ClusterMucAffiliationSubject, ClusterMucInviteAuthorit
 use northstar_session_application::RemoteRoutePort;
 use northstar_stream::local_routes::session::OnlineSession;
 use northstar_stream::outbound::DurableDelivery;
+use northstar_stream::suspended_resource::{
+    ResourceQueue, ResourceStanza, SuspendedResourceHost, VainWaits,
+};
 use northstar_workflows::message_admission_port::AbuseMessageAdmissionPort;
 use northstar_workflows::message_repository::PostgresMessageRepository;
 use northstar_workflows::retraction_repository::PostgresRetractionRepository;
@@ -110,6 +113,10 @@ impl MessageHost for ServerNode {
         ServerNode::dispatch_push_notification(self, recipient_id).await
     }
 
+    fn offer_stored_message(&self, recipient_id: uuid::Uuid, to: &str) {
+        ServerNode::offer_stored_message(self, recipient_id, to);
+    }
+
     fn direct_muc_invite_cluster_authority(
         &self,
         operation_id: uuid::Uuid,
@@ -144,6 +151,21 @@ impl MessageHost for ServerNode {
 impl ExtDiscoHost for ServerNode {
     fn extdisco_service(&self) -> &northstar_message_application::extdisco::ExtDiscoService {
         self.message.extdisco_service()
+    }
+}
+
+impl SuspendedResourceHost for ServerNode {
+    fn vain_waits(&self) -> &VainWaits {
+        &self.message.vain_waits
+    }
+
+    fn end_incomplete_stream(&self, full_jid: &str, room: &str) {
+        self.suspended_streams()
+            .end_incomplete_stream(full_jid, room);
+    }
+
+    async fn queue_for_resource(&self, stanza: ResourceStanza<'_>) -> Result<ResourceQueue> {
+        self.suspended_streams().queue_for_resource(stanza).await
     }
 }
 

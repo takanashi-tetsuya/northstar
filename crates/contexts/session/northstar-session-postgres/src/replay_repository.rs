@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 mod pending_presence;
+mod waiting;
 
 #[derive(Clone)]
 pub struct PostgresReplayRepository {
@@ -53,6 +54,7 @@ impl ReplayAuthorityRepository for PostgresReplayRepository {
         &self,
         session: &ReplaySession,
         authority: ReplayPageAuthority<'_>,
+        page_claim: Uuid,
         bind2_mam_catchup: bool,
         offline_ttl_days: i64,
     ) -> Result<AuthorizedReplayClaim> {
@@ -60,6 +62,7 @@ impl ReplayAuthorityRepository for PostgresReplayRepository {
             &self.pool,
             session,
             authority,
+            page_claim,
             bind2_mam_catchup,
             offline_ttl_days,
         )
@@ -174,6 +177,10 @@ impl ReplayRepository for PostgresReplayRepository {
             message_ids,
         )
         .await
+    }
+
+    async fn release_leftovers(&self, left: &ReplayLeftovers) -> Result<u64> {
+        crate::replay::release_replay_leftovers(&self.pool, left).await
     }
 
     async fn finish(&self, session: &ReplaySession) -> Result<bool> {

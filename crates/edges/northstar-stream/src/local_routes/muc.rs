@@ -39,6 +39,9 @@ pub struct SuspendedMucBuffer {
     /// separate from the delivery phase preserves it across Sealed->Waiting
     /// resume races without making an error state writable.
     pub snapshot_owned: bool,
+    /// The connection of the latest resume. The cleanup of an earlier
+    /// connection of the stream has no say in this buffer any more.
+    pub resumed_by: Option<uuid::Uuid>,
     /// Already-sequenced SM traffic consumes the same stanza and byte budget
     /// as this volatile suffix.  Charging it here prevents a disconnect with
     /// a nearly-full unacked queue from opening a second independent queue.
@@ -84,6 +87,23 @@ pub enum SuspendedMucPhase {
 }
 
 impl SuspendedMucBuffer {
+    /// Whether no other connection has begun to resume the stream since
+    /// `connection_id` had it.
+    pub fn is_decided_by(&self, connection_id: uuid::Uuid) -> bool {
+        self.resumed_by
+            .is_none_or(|resumed_by| resumed_by == connection_id)
+    }
+
+    pub(crate) fn has_room_for(&self, stanza: &str, max_stanzas: usize, max_bytes: usize) -> bool {
+        let stanzas = self.base_stanzas.checked_add(self.stanzas.len() + 1);
+        let bytes = self
+            .base_bytes
+            .checked_add(self.bytes)
+            .and_then(|bytes| bytes.checked_add(stanza.len()));
+        stanzas.is_some_and(|count| count <= max_stanzas)
+            && bytes.is_some_and(|sum| sum <= max_bytes)
+    }
+
     pub fn enqueue_volatile(
         &mut self,
         stanza: String,
@@ -96,19 +116,10 @@ impl SuspendedMucBuffer {
         ) {
             return false;
         }
-        let Some(next_bytes) = self.bytes.checked_add(stanza.len()) else {
-            return false;
-        };
-        let Some(total_stanzas) = self.base_stanzas.checked_add(self.stanzas.len() + 1) else {
-            return false;
-        };
-        let Some(total_bytes) = self.base_bytes.checked_add(next_bytes) else {
-            return false;
-        };
-        if total_stanzas > max_stanzas || total_bytes > max_bytes {
+        if !self.has_room_for(&stanza, max_stanzas, max_bytes) {
             return false;
         }
-        self.bytes = next_bytes;
+        self.bytes += stanza.len();
         self.stanzas.push_back(SuspendedMucStanza {
             source_id: uuid::Uuid::new_v4(),
             xml: stanza,
@@ -167,6 +178,7 @@ impl SuspendedMucEndpoint {
             buffer: tokio::sync::Mutex::new(SuspendedMucBuffer {
                 phase: SuspendedMucPhase::Dormant,
                 snapshot_owned: false,
+                resumed_by: None,
                 base_stanzas: 0,
                 base_bytes: 0,
                 bytes: 0,
@@ -188,6 +200,7 @@ impl SuspendedMucEndpoint {
             buffer: tokio::sync::Mutex::new(SuspendedMucBuffer {
                 phase: SuspendedMucPhase::Collecting,
                 snapshot_owned: false,
+                resumed_by: None,
                 base_stanzas,
                 base_bytes,
                 bytes: 0,
@@ -205,6 +218,7 @@ impl SuspendedMucEndpoint {
             buffer: tokio::sync::Mutex::new(SuspendedMucBuffer {
                 phase: SuspendedMucPhase::Reserved,
                 snapshot_owned: false,
+                resumed_by: None,
                 base_stanzas,
                 base_bytes,
                 bytes: 0,
@@ -222,6 +236,7 @@ impl SuspendedMucEndpoint {
             buffer: tokio::sync::Mutex::new(SuspendedMucBuffer {
                 phase: SuspendedMucPhase::Durable,
                 snapshot_owned: false,
+                resumed_by: None,
                 base_stanzas: 0,
                 base_bytes: 0,
                 bytes: 0,

@@ -4,6 +4,7 @@ use super::*;
 use northstar_pubsub_application::DEFAULT_PEP_REPLAY_LIMIT;
 use northstar_pubsub_core::{PepReplayMode, PreparedEventContext, PubSubAddress};
 use northstar_time::{DateTime, Utc};
+use northstar_xmpp_types::jid_text::bare_jid;
 
 pub(super) fn pep_subscription_element(
     node: &str,
@@ -48,7 +49,8 @@ pub(super) fn pep_event_message(
 /// Render a generic PEP event from the service's transaction-owned
 /// authorization snapshot. Runtime caps/resources are soft routing hints:
 /// they may narrow or expand a bare authorized principal to its resources,
-/// but can never add another principal.
+/// but can never add another principal. `suspended` are resources of the owner whose stream is
+/// suspended.
 pub fn pep_audience_messages(
     routing: &(impl PepAudienceRouting + ?Sized),
     ids: &PubSubTimeSources,
@@ -56,6 +58,7 @@ pub fn pep_audience_messages(
     node: &str,
     event: &str,
     audience: &PepAudienceSnapshot,
+    suspended: &[String],
 ) -> Result<Vec<(String, String)>> {
     let event_for = |recipient: &str, reply_to_publisher: bool| -> Result<String> {
         pep_event_message(
@@ -71,6 +74,12 @@ pub fn pep_audience_messages(
     for full_jid in routing.pep_available_resources_wanting(&audience.owner_bare_jid, node) {
         if delivered.insert(full_jid.clone()) {
             plan.push((full_jid.clone(), event_for(&full_jid, false)?));
+        }
+    }
+    for full_jid in suspended {
+        let of_owner = bare_jid(full_jid) == audience.owner_bare_jid;
+        if of_owner && delivered.insert(full_jid.clone()) {
+            plan.push((full_jid.clone(), event_for(full_jid, false)?));
         }
     }
     for contact in &audience.roster_jids {

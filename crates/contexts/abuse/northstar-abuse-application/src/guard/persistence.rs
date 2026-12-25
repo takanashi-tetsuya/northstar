@@ -27,10 +27,24 @@ pub(super) fn trim_db_events(
     let cutoff = now - time_delta(window);
     events.retain(|event| *event >= cutoff && *event <= now);
     // Independent of configuration mistakes or clock jumps, keep the row
-    // bounded.  Counts above this cap already map to the maximum step.
+    // bounded.
     if events.len() > MAX_ACTOR_EVENTS {
         events.drain(..events.len() - MAX_ACTOR_EVENTS);
     }
+}
+
+/// Add events that happened now. The database refuses a state above the cap,
+/// and with it the operation, so the oldest events make room: an address that
+/// many people share may be at the cap for as long as they write.
+fn add_db_events(
+    events: &mut Vec<northstar_time::DateTime<northstar_time::Utc>>,
+    now: northstar_time::DateTime<northstar_time::Utc>,
+    units: usize,
+) {
+    let units = units.min(MAX_ACTOR_EVENTS);
+    let kept = events.len().min(MAX_ACTOR_EVENTS - units);
+    events.drain(..events.len() - kept);
+    events.extend(std::iter::repeat_n(now, units));
 }
 
 pub(super) fn decay_db_states(
@@ -121,13 +135,8 @@ pub(super) fn record_db_states(
         if shared.is_some_and(|shared| !shared.counts(charge)) {
             continue;
         }
-        let units = if shared.is_some() {
-            1
-        } else {
-            let free = MAX_ACTOR_EVENTS.saturating_sub(state.events.len());
-            charge.units().min(free).max(1)
-        };
-        state.events.extend(std::iter::repeat_n(now, units));
+        let units = if shared.is_some() { 1 } else { charge.units() };
+        add_db_events(&mut state.events, now, units);
         state.sequence = state.sequence.saturating_add(1);
         state.last_activity = now;
         if requirement.hard_wait_seconds > 0 && !shared_signals.contains_key(&state.key) {
@@ -151,7 +160,7 @@ pub(super) fn punish_db_states(
         {
             continue;
         }
-        state.events.push(now);
+        add_db_events(&mut state.events, now, 1);
         state.sequence = state.sequence.saturating_add(1);
         state.last_activity = now;
         if shared_signals.contains_key(&state.key) {

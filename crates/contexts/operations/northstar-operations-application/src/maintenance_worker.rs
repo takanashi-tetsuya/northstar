@@ -12,6 +12,9 @@ pub trait BackgroundMaintenancePorts: Send + Sync {
     fn sweep_database(&self) -> impl Future<Output = ()> + Send;
     fn cleanup_admin_sessions(&self) -> impl Future<Output = Result<u64>> + Send;
     fn cleanup_expired_sm(&self) -> impl Future<Output = Result<usize>> + Send;
+    /// Hand messages from the offline queue to connected resources that never got them, among them those that the
+    /// step before returned to the queue.
+    fn offer_waiting_messages(&self) -> impl Future<Output = Result<usize>> + Send;
     fn sweep_caps_cache(&self, now: std::time::Instant);
     fn maintenance_counters(&self) -> &BackgroundHousekeepingCounters;
 }
@@ -47,6 +50,16 @@ pub async fn serve_background_maintenance(
                         ports.maintenance_counters().record_failure();
                     }
                 }
+                match ports.offer_waiting_messages().await {
+                    Ok(offered) if offered > 0 => {
+                        tracing::info!(offered, "replayed messages that waited for a connected resource");
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        tracing::warn!(?error, "failed to look for messages that wait for a connected resource");
+                        ports.maintenance_counters().record_failure();
+                    }
+                }
                 ports.sweep_caps_cache(std::time::Instant::now());
                 if ports.maintenance_counters().failures_total() == failures_before {
                     heartbeat.ok();
@@ -69,7 +82,7 @@ mod tests {
         task::Poll,
     };
 
-    const CLEANUP_ORDER: [&str; 5] = ["challenges", "database", "admin", "sm", "caps"];
+    const CLEANUP_ORDER: [&str; 6] = ["challenges", "database", "admin", "sm", "waiting", "caps"];
 
     struct RecordingPorts {
         calls: Mutex<Vec<&'static str>>,
@@ -117,6 +130,11 @@ mod tests {
         async fn cleanup_expired_sm(&self) -> Result<usize> {
             self.record("sm")?;
             Ok(2)
+        }
+
+        async fn offer_waiting_messages(&self) -> Result<usize> {
+            self.record("waiting")?;
+            Ok(1)
         }
 
         fn sweep_caps_cache(&self, now: std::time::Instant) {
@@ -196,7 +214,8 @@ mod tests {
             BTreeSet::from(["database"]),
             BTreeSet::from(["admin"]),
             BTreeSet::from(["sm"]),
-            BTreeSet::from(["challenges", "database", "admin", "sm"]),
+            BTreeSet::from(["waiting"]),
+            BTreeSet::from(["challenges", "database", "admin", "sm", "waiting"]),
         ] {
             let (registry, registry_cancel, heartbeat) = worker_heartbeat().await;
             let failure_count = failures.len() as u64;

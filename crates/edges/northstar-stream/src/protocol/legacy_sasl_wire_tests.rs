@@ -95,15 +95,21 @@ fn cancelled_finalizer_after_claim_still_requires_drop_quiesce() {
 #[test]
 fn external_disconnect_revokes_sm_resume_but_transport_loss_preserves_it() {
     let transport_loss = tokio_util::sync::CancellationToken::new();
-    assert!(begin_owned_session_cleanup(&transport_loss, true));
+    let cause = crate::transport::TerminationCause::default();
+    assert!(begin_owned_session_cleanup(&transport_loss, &cause, true));
     assert!(transport_loss.is_cancelled());
 
     let revoked = tokio_util::sync::CancellationToken::new();
     revoked.cancel(); // Revocation arrived while the transport was still active.
-    assert!(!begin_owned_session_cleanup(&revoked, true));
+    assert!(!begin_owned_session_cleanup(&revoked, &cause, true));
 
     let nonresumable = tokio_util::sync::CancellationToken::new();
-    assert!(!begin_owned_session_cleanup(&nonresumable, false));
+    assert!(!begin_owned_session_cleanup(&nonresumable, &cause, false));
+    // The client resumes the stream on another connection.
+    let superseded = tokio_util::sync::CancellationToken::new();
+    superseded.cancel();
+    cause.record(crate::transport::TerminationReason::Resumed);
+    assert!(begin_owned_session_cleanup(&superseded, &cause, true));
 
     // An exact SM takeover owns the old lifecycle even though it also
     // cancels the old transport; that finalizer must not plan another SM

@@ -25,6 +25,8 @@ pub(in crate::node) struct MessageModule {
         northstar_workflows::push_repository::PostgresPushRepository,
     >,
     pub(in crate::node) extdisco_service: northstar_message_application::extdisco::ExtDiscoService,
+    /// Resources that could not be reached although a stream exists.
+    pub(in crate::node) vain_waits: Arc<northstar_stream::suspended_resource::VainWaits>,
     /// What other servers have sent to local accounts lately.
     pub(in crate::node) federated_message_allowance:
         northstar_message_xmpp::federated_message::allowance::FederatedMessageAllowance,
@@ -123,6 +125,7 @@ impl MessageModule {
             ),
             extdisco_service,
             federated_message_allowance: Default::default(),
+            vain_waits: Default::default(),
         }
     }
 }

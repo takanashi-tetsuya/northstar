@@ -226,6 +226,7 @@ mod tests {
             sender: OutboundSender::new(sender),
             available: Arc::default(),
             availability_generation: Arc::default(),
+            available_since: Default::default(),
             post_actions: northstar_session_application::post_actions::PostActionHandle::default(),
             recovery_replay_inflight_epoch: Arc::default(),
             recovery_replay_completed_epoch: Arc::default(),

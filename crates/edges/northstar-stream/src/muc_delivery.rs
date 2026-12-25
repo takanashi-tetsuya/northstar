@@ -1,8 +1,8 @@
 //! Purpose-limited MUC delivery: privacy, SM handoff, federation, and exact endpoints.
 
 use crate::local_routes::muc::{
-    MucOccupant, MucOccupantEndpoint, SuspendedMucEndpoint, SuspendedMucPhase, SuspendedMucRoute,
-    SuspendedMucStanza,
+    MucOccupant, MucOccupantEndpoint, SuspendedMucBuffer, SuspendedMucEndpoint, SuspendedMucPhase,
+    SuspendedMucRoute, SuspendedMucStanza,
 };
 use crate::local_routes::muc_table::{
     validated_local_muc_occupant_in, with_local_muc_occupant_exact,
@@ -24,6 +24,11 @@ use std::{sync::Arc, time::Duration};
 
 mod room_policy;
 use self::room_policy::stanza_policy_facts;
+
+/// How long a stanza waits for the next owner of a stream; it is there in a
+/// moment.
+const HANDOVER_POLL: Duration = Duration::from_millis(5);
+const HANDOVER_POLLS: u32 = 100;
 
 /// What became of one stanza for one occupant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -254,10 +259,102 @@ where
         .map(MucDelivery::was_sent)
     }
 
+    fn sm_session_of(&self, occupant: &MucOccupant) -> Option<uuid::Uuid> {
+        occupant.sm_session_id.or_else(|| {
+            let session = self.sessions.get(&occupant.full_jid)?;
+            if session.connection_id != occupant.connection_id {
+                return None;
+            }
+            let sm_session_id = *session
+                .sm_session_id
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            sm_session_id
+        })
+    }
+
+    fn suspended_endpoint(&self, sm_session_id: uuid::Uuid) -> Option<Arc<SuspendedMucEndpoint>> {
+        self.suspended_muc_sessions
+            .get(&sm_session_id)
+            .map(|endpoint| Arc::clone(&endpoint))
+    }
+
+    /// Whether the connection of `occupant` has ended, and its stream has not
+    /// been suspended or given up yet.
+    fn connection_is_ending(&self, occupant: &MucOccupant) -> bool {
+        let gate = occupant
+            .sm_session_id
+            .and_then(|sm_session_id| self.suspended_endpoint(sm_session_id));
+        match gate {
+            Some(endpoint) => {
+                let route = endpoint
+                    .route
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                matches!(&*route, SuspendedMucRoute::Live(sender) if sender.is_closed())
+            }
+            None => {
+                matches!(&occupant.endpoint, MucOccupantEndpoint::Local(sender) if sender.is_closed())
+            }
+        }
+    }
+
+    /// Delivers to the connection of `occupant` or into its suspended stream.
+    ///
+    /// A stream changes hands when its connection ends and when its client
+    /// resumes it. A stanza of that moment waits for the next owner, because
+    /// the client believes that it has missed nothing.
     async fn deliver_with_policy(
         &self,
         occupant: &MucOccupant,
         stanza: String,
+        peers: (Option<&str>, Option<&str>),
+        budget: OutboxBudget,
+        receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+        write_receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
+    ) -> anyhow::Result<MucDelivery> {
+        let mut stanza = Some(stanza);
+        let mut outcome = self
+            .deliver_once(occupant, &mut stanza, peers, budget, receipt, write_receipt)
+            .await?;
+        for _ in 0..HANDOVER_POLLS {
+            if stanza.is_none() {
+                break;
+            }
+            let Some(current) = self.same_occupant(occupant) else {
+                break;
+            };
+            tokio::time::sleep(HANDOVER_POLL).await;
+            if !self.connection_is_ending(&current) {
+                outcome = self
+                    .deliver_once(&current, &mut stanza, peers, budget, None, None)
+                    .await?;
+            }
+        }
+        Ok(outcome)
+    }
+
+    /// The present state of `occupant`, which may be suspended or have another
+    /// connection by now.
+    fn same_occupant(&self, occupant: &MucOccupant) -> Option<MucOccupant> {
+        let key = northstar_room_core::stanza::muc_occupant_key(&occupant.room_jid, &occupant.nick);
+        self.muc_occupants
+            .get(&key)
+            .filter(|current| {
+                current.sm_session_id.is_some()
+                    && current.full_jid == occupant.full_jid
+                    && (current.sm_session_id == occupant.sm_session_id
+                        || current.cluster_epoch == occupant.cluster_epoch)
+            })
+            .map(|current| current.clone())
+    }
+
+    /// Leaves the `stanza` there when the connection of `occupant` did not take
+    /// it because it has ended or changed hands.
+    async fn deliver_once(
+        &self,
+        occupant: &MucOccupant,
+        undelivered: &mut Option<String>,
         peers: (Option<&str>, Option<&str>),
         budget: OutboxBudget,
         receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
@@ -271,26 +368,13 @@ where
             &occupant.endpoint,
             MucOccupantEndpoint::Local(_) | MucOccupantEndpoint::Suspended(_)
         ) {
-            let sm_session_id = occupant.sm_session_id.or_else(|| {
-                self.sessions.get(&occupant.full_jid).and_then(|session| {
-                    if session.connection_id != occupant.connection_id {
-                        return None;
-                    }
-                    let sm_session_id = *session
-                        .sm_session_id
-                        .read()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    sm_session_id
-                })
-            });
-            sm_session_id.and_then(|sm_session_id| {
-                self.suspended_muc_sessions
-                    .get(&sm_session_id)
-                    .map(|endpoint| Arc::clone(&endpoint))
-            })
+            self.sm_session_of(occupant)
+                .and_then(|sm_session_id| self.suspended_endpoint(sm_session_id))
         } else {
             None
         };
+        let stanza = undelivered.take().expect("a MUC delivery owns one stanza");
+        let can_repeat = receipt.is_none() && write_receipt.is_none();
         let facts = stanza_policy_facts(&stanza);
         let mut policy_route = None;
         if let Some(facts) = &facts {
@@ -322,6 +406,7 @@ where
                 } else if let Some(session) = &live {
                     session.room_policy_route()
                 } else {
+                    *undelivered = can_repeat.then_some(stanza);
                     return Ok(MucDelivery::NoRecipient);
                 };
                 let decisions = self
@@ -339,17 +424,29 @@ where
                     [RoomDeliveryDecision::Blocked | RoomDeliveryDecision::PrivacyDenies] => {
                         return Ok(MucDelivery::Refused);
                     }
+                    // The time to resume the stream is over, or it was given up. Its
+                    // occupant leaves with the next maintenance pass.
+                    [RoomDeliveryDecision::StaleRoute]
+                        if matches!(route.subject, RoomPolicySubject::Suspended { .. }) =>
+                    {
+                        return Ok(MucDelivery::NotSent);
+                    }
                     // Neither this process nor the database holds the session.
                     [RoomDeliveryDecision::StaleRoute]
                         if session_gate.is_none() && live.is_none() =>
                     {
+                        *undelivered = can_repeat.then_some(stanza);
                         return Ok(MucDelivery::NoRecipient);
                     }
-                    _ => return Ok(MucDelivery::NotSent),
+                    _ => {
+                        *undelivered = can_repeat.then_some(stanza);
+                        return Ok(MucDelivery::NotSent);
+                    }
                 }
                 if suspended.is_none()
                     && !self.live_policy_route_is_current(&occupant.full_jid, route)
                 {
+                    *undelivered = can_repeat.then_some(stanza);
                     return Ok(MucDelivery::NotSent);
                 }
                 policy_route = Some((occupant.full_jid.as_str(), route));
@@ -370,17 +467,22 @@ where
                     (MucOccupantEndpoint::Local(sender), false) => Some(try_send_muc(
                         sender,
                         pending.take().expect("MUC stanza not yet queued"),
+                        undelivered,
                     )),
                     _ => None,
                 },
             );
             match exact {
-                None => return Ok(MucDelivery::NotSent),
+                None => {
+                    *undelivered = pending;
+                    return Ok(MucDelivery::NotSent);
+                }
                 Some(Some(sent)) => return sent.map(MucDelivery::from),
                 Some(None)
                     if session_gate.is_none()
                         && matches!(&occupant.endpoint, MucOccupantEndpoint::Local(_)) =>
                 {
+                    *undelivered = pending;
                     return Ok(MucDelivery::NotSent);
                 }
                 Some(None) => pending.expect("MUC stanza not yet queued"),
@@ -410,6 +512,7 @@ where
                 .deliver_to_suspended_muc_endpoint(
                     &suspended,
                     stanza,
+                    undelivered,
                     receipt,
                     write_receipt,
                     policy_route,
@@ -440,10 +543,17 @@ where
                         anyhow::bail!("local MUC recipient queue is full")
                     }
                 },
-                None => try_send_muc(sender, stanza).map(MucDelivery::from),
+                None => try_send_muc(sender, stanza, undelivered).map(MucDelivery::from),
             },
             MucOccupantEndpoint::Suspended(suspended) => self
-                .deliver_to_suspended_muc_endpoint(suspended, stanza, receipt, None, policy_route)
+                .deliver_to_suspended_muc_endpoint(
+                    suspended,
+                    stanza,
+                    undelivered,
+                    receipt,
+                    None,
+                    policy_route,
+                )
                 .await
                 .map(MucDelivery::from),
             MucOccupantEndpoint::Federated {
@@ -479,6 +589,7 @@ where
         &self,
         suspended: &Arc<SuspendedMucEndpoint>,
         stanza: String,
+        undelivered: &mut Option<String>,
         receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
         write_receipt: Option<tokio::sync::mpsc::UnboundedSender<()>>,
         policy_route: Option<(&str, RoomPolicyRoute)>,
@@ -510,6 +621,7 @@ where
                         _ => false,
                     };
                     if !current {
+                        *undelivered = receipt.is_none().then(|| stanza.take()).flatten();
                         return Ok(false);
                     }
                 }
@@ -525,13 +637,7 @@ where
                                         "resuming MUC recipient queue rejected stanza: {error}"
                                     )
                                 }),
-                            None => match sender.try_send(stanza) {
-                                Ok(()) => Ok(true),
-                                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => Ok(false),
-                                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                                    anyhow::bail!("resuming MUC recipient queue is full")
-                                }
-                            },
+                            None => try_send_muc(sender, stanza, undelivered),
                         };
                     }
                     SuspendedMucRoute::Transitioning => true,
@@ -557,26 +663,6 @@ where
                         receipt.is_none(),
                         "cluster MUC outbox cannot transfer ownership to a volatile suspended buffer"
                     );
-                    let stanza_ref = stanza.as_deref().expect("MUC delivery owns one stanza");
-                    let next_bytes = buffer
-                        .bytes
-                        .checked_add(stanza_ref.len())
-                        .ok_or_else(|| anyhow::anyhow!("suspended MUC byte count overflow"))?;
-                    let total_stanzas = buffer
-                        .base_stanzas
-                        .checked_add(buffer.stanzas.len() + 1)
-                        .ok_or_else(|| {
-                        anyhow::anyhow!("suspended MUC stanza count overflow")
-                    })?;
-                    let total_bytes = buffer
-                        .base_bytes
-                        .checked_add(next_bytes)
-                        .ok_or_else(|| anyhow::anyhow!("suspended MUC byte count overflow"))?;
-                    anyhow::ensure!(
-                        total_stanzas <= self.sm_max_unacked_stanzas
-                            && total_bytes <= self.sm_max_unacked_bytes,
-                        "suspended MUC recipient queue is unavailable or full"
-                    );
                     let capacity = suspended
                         .sm_capacity
                         .lock()
@@ -586,12 +672,21 @@ where
                             self.sm_memory_governor.mark_invariant_failure();
                             anyhow::anyhow!("suspended MUC route has no SM memory reservation")
                         })?;
+                    let stanza_ref = stanza.as_deref().expect("MUC delivery owns one stanza");
                     let growth = std::mem::size_of::<SuspendedMucStanza>()
                         .checked_add(stanza_ref.len())
                         .ok_or_else(|| anyhow::anyhow!("suspended MUC allocation overflow"))?;
-                    capacity.try_grow_by(growth).map_err(|error| {
-                        anyhow::anyhow!("suspended MUC memory admission rejected: {error}")
-                    })?;
+                    if !buffer.has_room_for(
+                        stanza_ref,
+                        self.sm_max_unacked_stanzas,
+                        self.sm_max_unacked_bytes,
+                    ) || capacity.try_grow_by(growth).is_err()
+                    {
+                        // The next owner of the queue decides: the database
+                        // ends a stream that may not keep the stanza.
+                        wait_for_next_phase(suspended, buffer).await;
+                        continue;
+                    }
                     anyhow::ensure!(
                         buffer.enqueue_volatile(
                             stanza.take().expect("MUC delivery owns one stanza"),
@@ -630,13 +725,7 @@ where
                 | SuspendedMucPhase::CheckpointOwned
                 | SuspendedMucPhase::Sealed => {
                     // These are ownership transitions, not delivery failures.
-                    // Register the waiter while the phase mutex is still held
-                    // so a concurrent notification cannot be missed.
-                    let notified = suspended.changed.notified();
-                    tokio::pin!(notified);
-                    notified.as_mut().enable();
-                    drop(buffer);
-                    notified.await;
+                    wait_for_next_phase(suspended, buffer).await;
                 }
             }
         }
@@ -650,10 +739,31 @@ fn log_failed_delivery(outcome: anyhow::Result<MucDelivery>) -> bool {
     })
 }
 
-fn try_send_muc(sender: &crate::outbound::OutboundSender, stanza: String) -> anyhow::Result<bool> {
-    match sender.try_send(stanza) {
+async fn wait_for_next_phase(
+    suspended: &SuspendedMucEndpoint,
+    buffer: tokio::sync::MutexGuard<'_, SuspendedMucBuffer>,
+) {
+    // Register the waiter while the phase mutex is still held so a concurrent
+    // notification cannot be missed.
+    let notified = suspended.changed.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    drop(buffer);
+    notified.await;
+}
+
+/// Leaves the stanza in `undelivered` when the connection has ended.
+fn try_send_muc(
+    sender: &crate::outbound::OutboundSender,
+    stanza: String,
+    undelivered: &mut Option<String>,
+) -> anyhow::Result<bool> {
+    match sender.try_send_unstored(stanza) {
         Ok(()) => Ok(true),
-        Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => Ok(false),
+        Err(tokio::sync::mpsc::error::TrySendError::Closed(stanza)) => {
+            *undelivered = Some(stanza);
+            Ok(false)
+        }
         Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
             anyhow::bail!("local MUC recipient queue is full")
         }

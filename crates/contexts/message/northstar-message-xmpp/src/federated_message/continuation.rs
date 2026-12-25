@@ -87,6 +87,7 @@ pub(super) async fn finish<H: FederatedMessageHost>(
         return Ok(None);
     }
     if durable_c2s_delivery.is_some() {
+        state.offer_stored_message(recipient.id, policy.to);
         if push_now {
             if let Err(error) = state.dispatch_push_notification(recipient.id).await {
                 state.record_s2s_post_accept_failure();
@@ -166,6 +167,7 @@ pub(super) async fn finish<H: FederatedMessageHost>(
                 StanzaErrorCondition::ResourceConstraint,
             ));
         }
+        state.offer_stored_message(recipient.id, policy.to);
         finalize_accepted_inbound_history(
             state,
             root,

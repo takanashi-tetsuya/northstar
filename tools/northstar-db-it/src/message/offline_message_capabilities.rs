@@ -330,11 +330,14 @@ async fn offline_queue_keeps_room_for_contacts() {
         "follower@remote.test".to_owned(),
         format!("colleague@{hosted}/desk"),
         hosted.clone(),
+        // A gateway of the operator.
+        format!("somebody@gateway.{hosted}"),
     ];
     let strangers = [
         "mallory@remote.test/x",
         "listed@remote.test",
-        "news.remote.test",
+        // Newer than the characters that the database knows.
+        "news.\u{2EBF0}.test",
     ];
 
     // The first message of a stranger may be larger than the part.
@@ -369,7 +372,7 @@ async fn offline_queue_keeps_room_for_contacts() {
             "{sender}"
         );
     }
-    for _ in 0..4 {
+    for _ in 0..3 {
         queue(tx, owner, &known[0], 10).await;
     }
     for sender in &known {

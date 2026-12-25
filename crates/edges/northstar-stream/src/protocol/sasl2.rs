@@ -578,7 +578,6 @@ impl<H: SessionHost> ProtocolSession<H> {
                     ),
                 }
             }
-            self.bind2_mam_catchup = mam_enabled;
             if mam_enabled {
                 // This queue only duplicates MAM for Bind 2. Defer its deletion
                 // until the resource is successfully active, and never convert a

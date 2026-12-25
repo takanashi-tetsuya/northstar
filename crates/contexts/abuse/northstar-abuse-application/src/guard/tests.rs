@@ -1013,6 +1013,54 @@ fn stored_actor_states_take_the_units_of_a_message() {
 }
 
 #[test]
+fn a_busy_shared_address_never_outgrows_its_stored_state() {
+    let mut config = guard().config;
+    config.message_free_burst = 240;
+    let guard = AbuseGuard::new(config);
+    let actors = vec!["ip:198.51.100.10".to_owned(), "user:a".to_owned()];
+    let now = northstar_time::Utc::now();
+    let earlier = now - northstar_time::Duration::seconds(1);
+    let ip_key = opaque_actor_key(AbuseAction::Message, &actors[0], &guard.actor_key_secret);
+    let mut states = guard
+        .persistent_actor_state_keys(AbuseAction::Message, &actors)
+        .into_iter()
+        .map(|key| DbActorState {
+            // The other people at this address have written 4096 messages.
+            events: vec![earlier; if key == ip_key { 4_096 } else { 0 }],
+            key,
+            penalty_level: 0,
+            last_activity: earlier,
+            blocked_until: earlier,
+            sequence: 0,
+        })
+        .collect::<Vec<_>>();
+    for message in 1..=3 {
+        let decision = guard
+            .decide_persistent_verification(
+                PersistentVerificationInput {
+                    action: AbuseAction::Message,
+                    subject: "message:a",
+                    actors: &actors,
+                    proof: None,
+                    intent: None,
+                    units: 1,
+                },
+                &mut states,
+                now,
+                None,
+            )
+            .unwrap();
+        assert!(decision.outcome.is_ok());
+        let address = states.iter().find(|state| state.key == ip_key).unwrap();
+        assert_eq!(address.events.len(), 4_096);
+        assert_eq!(
+            address.events.iter().filter(|event| **event == now).count(),
+            message
+        );
+    }
+}
+
+#[test]
 fn reports_require_pow_immediately_and_appeals_are_stricter() {
     let guard = guard();
     let actors = vec!["user:1".to_owned()];
@@ -1326,10 +1374,14 @@ fn cleanup_removes_fully_cooled_actor_and_challenge_issue_keys() {
     assert!(guard.challenge_issues.is_empty());
 }
 
-/// The key schedule below never reaches persistence.
-struct UnusedPersistence;
+/// Only messages reach it: the first `busy` tries find a state that another
+/// transaction holds.
+#[derive(Default)]
+struct StubPersistence {
+    busy: std::sync::atomic::AtomicUsize,
+}
 
-impl AbusePersistence for UnusedPersistence {
+impl AbusePersistence for StubPersistence {
     fn issue<'a>(
         &'a self,
         _: records::IssueRequest,
@@ -1380,11 +1432,69 @@ impl AbusePersistence for UnusedPersistence {
         _: MessageDedupeIdentity,
         _: &'a dyn AdmissionCommitObserver,
     ) -> AbusePersistenceFuture<'a, MessageAdmissionStart> {
-        unreachable!()
+        use std::sync::atomic::Ordering::Relaxed;
+        let left = self
+            .busy
+            .fetch_update(Relaxed, Relaxed, |left| left.checked_sub(1));
+        Box::pin(std::future::ready(match left {
+            Ok(_) => Err(anyhow::Error::new(AbuseStateBusy)),
+            Err(_) => Ok(MessageAdmissionStart::ReplayAccepted),
+        }))
     }
 
     fn cleanup<'a>(&'a self, _: u64, _: u64) -> AbusePersistenceFuture<'a, ()> {
         unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn a_message_waits_for_a_busy_state_but_not_for_long() {
+    struct Unwatched;
+    impl AdmissionCommitObserver for Unwatched {
+        fn prepare(
+            &self,
+            _: northstar_abuse_policy::admission_execution::TransactionScope,
+            _: northstar_abuse_policy::admission_execution::CommitFact,
+        ) -> anyhow::Result<northstar_abuse_policy::admission_execution::PreparedCommit> {
+            unreachable!()
+        }
+        fn received(&self, _: northstar_abuse_policy::admission_execution::PreparedCommit) {}
+    }
+    let actors = vec!["ip:192.0.2.1".to_owned(), "user:alice".to_owned()];
+    let message = "<message to='bob@example.test'><body>one</body></message>";
+    let request = MessageAdmissionRequest {
+        actor_id: Uuid::new_v4(),
+        account_bare: "alice@example.test",
+        normalized_target: "bob@example.test",
+        origin_id: Some("origin-1"),
+        normalized_payload: message,
+        pow_intent_payload: message,
+        subject: "message:alice",
+        actors: &actors,
+        proof: None,
+    };
+    let tries = BUSY_STATE_WAITS.len() + 1;
+    for (busy, admitted) in [(0, true), (tries - 1, true), (tries, false)] {
+        let persistence = Arc::new(StubPersistence { busy: busy.into() });
+        let guard = AbuseGuard::new_persistent_for_deployment(
+            guard().config,
+            persistence.clone(),
+            Some(b"a-unit-test-secret-of-at-least-32-bytes"),
+            None,
+            false,
+            Some(northstar_time::DateTime::<northstar_time::Utc>::MAX_UTC),
+        );
+        let started = guard
+            .begin_message_admission_observed(&request, &Unwatched)
+            .await;
+        match started {
+            Ok(started) => {
+                assert!(admitted && matches!(started, MessageAdmissionStart::ReplayAccepted));
+            }
+            Err(error) => assert!(!admitted && is_abuse_state_busy(&error)),
+        }
+        let left = persistence.busy.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(left, 0);
     }
 }
 
@@ -1395,7 +1505,7 @@ async fn overlap_keeps_previous_primary_until_retirement_is_fenced() {
     let new_secret = b"rotation-unit-new-secret-at-least-32-bytes";
     let old = AbuseGuard::new_persistent_for_deployment(
         config,
-        Arc::new(UnusedPersistence),
+        Arc::<StubPersistence>::default(),
         Some(old_secret),
         None,
         false,
@@ -1403,7 +1513,7 @@ async fn overlap_keeps_previous_primary_until_retirement_is_fenced() {
     );
     let overlap = AbuseGuard::new_persistent_for_deployment(
         config,
-        Arc::new(UnusedPersistence),
+        Arc::<StubPersistence>::default(),
         Some(new_secret),
         Some(old_secret),
         true,
@@ -1411,7 +1521,7 @@ async fn overlap_keeps_previous_primary_until_retirement_is_fenced() {
     );
     let retiring = AbuseGuard::new_persistent_for_deployment(
         config,
-        Arc::new(UnusedPersistence),
+        Arc::<StubPersistence>::default(),
         Some(new_secret),
         Some(old_secret),
         false,

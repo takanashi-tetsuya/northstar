@@ -147,8 +147,13 @@ pub async fn snapshot_suspended_muc_buffer_for_resume(
     })
 }
 
-pub async fn seal_suspended_muc_buffer(endpoint: &SuspendedMucEndpoint) {
+/// Nothing happens when a later connection than `connection_id` resumes the
+/// stream.
+pub async fn seal_suspended_muc_buffer(endpoint: &SuspendedMucEndpoint, connection_id: uuid::Uuid) {
     let mut buffer = endpoint.buffer.lock().await;
+    if !buffer.is_decided_by(connection_id) {
+        return;
+    }
     if !matches!(&buffer.phase, SuspendedMucPhase::Dormant) {
         buffer.phase = SuspendedMucPhase::Sealed;
     }
@@ -320,11 +325,13 @@ pub fn local_muc_membership_snapshots(
 
 /// Collect every suspended endpoint of one SM session, from its occupants and the session-global gate, and
 /// register the first as that gate. An endpoint already waiting or mid-commit is sealed, a reserved one stays
-/// reserved and any other goes back to `Waiting`; a live route is marked suspended.
+/// reserved and any other goes back to `Waiting`; a live route is marked suspended. From now on only
+/// `connection_id` decides about them.
 pub async fn pause_suspended_muc_delivery(
     occupants: &DashMap<String, MucOccupant>,
     suspended_sessions: &DashMap<uuid::Uuid, Arc<SuspendedMucEndpoint>>,
     sm_session_id: uuid::Uuid,
+    connection_id: uuid::Uuid,
 ) -> Vec<Arc<SuspendedMucEndpoint>> {
     let mut endpoints = occupants
         .iter()
@@ -362,6 +369,7 @@ pub async fn pause_suspended_muc_delivery(
             }
         };
         let mut buffer = endpoint.buffer.lock().await;
+        buffer.resumed_by = Some(connection_id);
         buffer.phase = match buffer.phase.clone() {
             SuspendedMucPhase::Durable
             | SuspendedMucPhase::Collecting
@@ -390,8 +398,12 @@ pub async fn pause_suspended_muc_delivery(
 /// PostgreSQL activation CAS returns. Keeping the endpoint in `Waiting`
 /// until this method prevents that stale claim size from opening excess
 /// stanza or byte budget.
+///
+/// What the buffer takes from now on counts against `capacity`, which the
+/// resume has reserved.
 pub async fn begin_suspended_muc_resume(
     endpoints: &[Arc<SuspendedMucEndpoint>],
+    capacity: &northstar_session_application::sm_capacity::SmCapacityLease,
     base_stanzas: usize,
     base_bytes: usize,
 ) -> bool {
@@ -402,6 +414,15 @@ pub async fn begin_suspended_muc_resume(
             continue;
         }
         let mut buffer = endpoint.buffer.lock().await;
+        if buffer.snapshot_owned {
+            // The cleanup of the last connection has not come back to it. The
+            // replay from the database contains these stanzas, but not those
+            // that arrive from now on.
+            buffer.stanzas.clear();
+            buffer.bytes = 0;
+            buffer.snapshot_owned = false;
+        }
+        retain_suspended_sm_capacity(std::slice::from_ref(endpoint), capacity.clone());
         match buffer.phase.clone() {
             SuspendedMucPhase::Waiting | SuspendedMucPhase::Sealed => {
                 buffer.base_stanzas = base_stanzas;
@@ -420,7 +441,6 @@ pub async fn begin_suspended_muc_resume(
     complete
 }
 
-/// Drop the SM capacity lease each endpoint holds.
 /// Hand an SM session's deployment-capacity lease to each of its suspended endpoints.
 pub fn retain_suspended_sm_capacity(
     endpoints: &[Arc<SuspendedMucEndpoint>],
@@ -434,6 +454,7 @@ pub fn retain_suspended_sm_capacity(
     }
 }
 
+/// Drop the SM capacity lease each endpoint holds.
 pub fn clear_suspended_sm_capacity(endpoints: &[Arc<SuspendedMucEndpoint>]) {
     for endpoint in endpoints {
         endpoint

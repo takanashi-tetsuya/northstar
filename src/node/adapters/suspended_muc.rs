@@ -7,16 +7,21 @@ use crate::node::*;
 impl ServerNode {
     pub async fn mark_suspended_muc_durable(
         &self,
+        connection_id: uuid::Uuid,
         endpoints: Vec<Arc<SuspendedMucEndpoint>>,
     ) -> bool {
         self.sm_suspension_context()
-            .mark_suspended_muc_durable(endpoints)
+            .mark_suspended_muc_durable(connection_id, endpoints)
             .await
     }
 
-    pub async fn seal_suspended_muc_endpoints(&self, endpoints: &[Arc<SuspendedMucEndpoint>]) {
+    pub async fn seal_suspended_muc_endpoints(
+        &self,
+        connection_id: uuid::Uuid,
+        endpoints: &[Arc<SuspendedMucEndpoint>],
+    ) {
         self.sm_suspension_context()
-            .seal_suspended_muc_endpoints(endpoints)
+            .seal_suspended_muc_endpoints(connection_id, endpoints)
             .await
     }
 }

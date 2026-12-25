@@ -12,7 +12,7 @@ use std::sync::{atomic::Ordering, Arc};
 
 use crate::notification_delivery::{
     bare_recipient_eligible, fan_out_to_remote_nodes, federated_handoff, notification_recipient,
-    notification_requires_retry, undelivered, with_current_notification_route,
+    notification_requires_retry, offer_to_suspended, undelivered, with_current_notification_route,
     PubSubNotificationPorts, RecipientServerRefused,
 };
 use northstar_stream::local_routes::notification_admission::NotificationSource;
@@ -196,6 +196,15 @@ impl<R, P: PepLastItemsPorts> PepLastItemsContext<R, P> {
                 )
                 .await?;
                 delivered |= remote.accepted;
+                delivered |= offer_to_suspended(
+                    &self.ports,
+                    &targets,
+                    &recipient_jid,
+                    NotificationSource::PepPublisher(&sender_bare_jid),
+                    &message,
+                    expected_recipient_account,
+                )
+                .await?;
                 suppressed |= remote.suppressed;
                 retry |= remote.retry;
                 if notification_requires_retry(delivered, suppressed, retry) {

@@ -20,8 +20,24 @@ pub struct SmTeardownBatch<S> {
     pub pending: usize,
 }
 
+/// A resource that a new connection has taken over without resuming the stream
+/// that had it before.
+#[derive(Clone, Copy, Debug)]
+pub struct ReplacedResource<'a> {
+    pub user_id: Uuid,
+    pub full_jid: &'a str,
+    /// The new connection.
+    pub connection_id: Uuid,
+}
+
 pub trait SmTeardownRepository: Send + Sync {
     type Snapshot: SmTeardownClaim;
+
+    fn take_replaced(
+        &self,
+        replaced: ReplacedResource<'_>,
+        lease_seconds: u64,
+    ) -> impl Future<Output = Result<Vec<Self::Snapshot>>> + Send;
 
     fn take_exact(
         &self,
@@ -114,6 +130,27 @@ impl<R: SmTeardownRepository> SmTeardownService<R> {
             .await?
         {
             self.finish(snapshot, render).await?;
+        }
+        Ok(())
+    }
+
+    /// Finish the streams that a new connection has replaced. They cannot be
+    /// resumed any more, so what they hold must not wait for their expiry.
+    pub async fn finish_replaced<Render, RenderFuture>(
+        &self,
+        replaced: ReplacedResource<'_>,
+        mut render: Render,
+    ) -> Result<()>
+    where
+        Render: FnMut(R::Snapshot) -> RenderFuture + Send,
+        RenderFuture: Future<Output = Result<()>> + Send,
+    {
+        for snapshot in self
+            .repository
+            .take_replaced(replaced, self.lease_seconds)
+            .await?
+        {
+            self.finish(snapshot, &mut render).await?;
         }
         Ok(())
     }
@@ -302,6 +339,14 @@ mod tests {
 
     impl SmTeardownRepository for FakeRepository {
         type Snapshot = Snapshot;
+
+        async fn take_replaced(
+            &self,
+            _: ReplacedResource<'_>,
+            _: u64,
+        ) -> Result<Vec<Self::Snapshot>> {
+            panic!("no connection replaces another here")
+        }
 
         async fn take_exact(
             &self,

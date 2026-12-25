@@ -219,6 +219,7 @@ impl<H: SessionHost + PubSubSessionHost> crate::private_xml::PrivateXmlSession
         node: &str,
         event: &str,
         audience: &PepAudienceSnapshot,
+        suspended: &[String],
     ) -> Result<Vec<(String, String)>> {
         crate::pep::pep_audience_messages(
             &**self.host(),
@@ -227,7 +228,16 @@ impl<H: SessionHost + PubSubSessionHost> crate::private_xml::PrivateXmlSession
             node,
             event,
             audience,
+            suspended,
         )
+    }
+
+    async fn private_pep_suspended_resources(
+        &self,
+        owner: &PubSubAccount,
+        node: &str,
+    ) -> Vec<String> {
+        crate::pep::suspended_resources(self, owner, node).await
     }
 }
 

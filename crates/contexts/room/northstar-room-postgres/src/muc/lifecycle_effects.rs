@@ -2,8 +2,12 @@ use anyhow::Result;
 use northstar_room_application::muc_service::MucRoomIncarnation;
 use northstar_room_core::occupancy::MucOccupantRoute;
 use sqlx::{PgPool, Postgres, Row, Transaction};
+use std::time::Duration;
 use uuid::Uuid;
 
+/// The room that this occupant has left. `None` when somebody has the nickname
+/// again, usually the same client with a new connection: the others see that
+/// occupant, and an announcement of the old departure would remove it.
 pub async fn muc_departed_room(
     pool: &PgPool,
     localpart: &str,
@@ -22,6 +26,11 @@ pub async fn muc_departed_room(
           WHERE r.localpart=$1 AND o.nick=$2 AND o.full_jid=$3
             AND ($7 OR (o.occupant_incarnation=$4 AND o.connection_uuid=$5))
             AND ($6::uuid IS NULL OR o.sm_session_id=$6)
+            AND NOT EXISTS (
+                SELECT 1 FROM cluster_muc_occupancies successor
+                 WHERE successor.room_id=o.room_id AND successor.room_epoch=o.room_epoch
+                   AND successor.nick=o.nick AND successor.state IN ('active','suspended')
+                   AND successor.occupant_incarnation<>o.occupant_incarnation)
           LIMIT 2",
     )
     .bind(localpart)
@@ -81,6 +90,41 @@ pub async fn sm_teardown_muc_observers(
             full_jid: row.get("full_jid"),
             connection_id: row.get("connection_uuid"),
             cluster_epoch: row.get("occupant_incarnation"),
+        })
+        .collect())
+}
+
+/// Temporary rooms that nobody has been in for `idle`, oldest first, with their
+/// configuration versions.
+pub(crate) async fn abandoned_temporary_rooms(
+    pool: &PgPool,
+    idle: Duration,
+    limit: i64,
+) -> Result<Vec<(MucRoomIncarnation, i64)>> {
+    let rows: Vec<(Uuid, Uuid, i64)> = sqlx::query_as(
+        "SELECT room.id,room.room_epoch,room.config_version FROM muc_rooms room
+          WHERE NOT room.persistent AND room.destroyed_at IS NULL
+            AND room.configuration_state='active'
+            AND room.created_at<clock_timestamp()-make_interval(secs => $1)
+            AND NOT EXISTS(
+                SELECT 1 FROM cluster_muc_occupancies occupancy
+                 WHERE occupancy.room_id=room.id AND occupancy.room_epoch=room.room_epoch
+                   AND GREATEST(occupancy.updated_at,occupancy.lease_until)
+                       >=clock_timestamp()-make_interval(secs => $1))
+          ORDER BY room.created_at,room.id LIMIT $2",
+    )
+    .bind(idle.as_secs_f64())
+    .bind(limit.clamp(1, 100))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(room_id, room_epoch, version)| {
+            let room = MucRoomIncarnation {
+                room_id,
+                room_epoch,
+            };
+            (room, version)
         })
         .collect())
 }

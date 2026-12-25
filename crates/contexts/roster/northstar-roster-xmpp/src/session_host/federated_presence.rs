@@ -1,6 +1,7 @@
 use anyhow::Result;
-use northstar_roster_application::probe_decision::{PresenceRoute, ProbeStatus};
+use northstar_roster_application::probe_decision::{PresenceHandoff, PresenceRoute};
 use northstar_roster_core::PresenceAccount;
+use northstar_stream::away_streams::AwayStreams;
 use std::future::Future;
 
 #[derive(Clone, Copy)]
@@ -24,7 +25,7 @@ pub struct FederatedPresenceHandoff<'a> {
 }
 
 /// Transport to the exact resource owners for authenticated inbound federation.
-pub trait FederatedPresenceOwnerHost: Send + Sync {
+pub trait FederatedPresenceOwnerHost: AwayStreams {
     fn capture_federated_presence(
         &self,
         target: &str,
@@ -36,5 +37,12 @@ pub trait FederatedPresenceOwnerHost: Send + Sync {
         account: &PresenceAccount,
         request: FederatedPresenceHandoff<'_>,
         routes: &[PresenceRoute],
-    ) -> impl Future<Output = Result<Option<ProbeStatus>>> + Send;
+    ) -> impl Future<Output = Result<PresenceHandoff>> + Send;
+
+    /// Queues presence of a local account for the server of its contact.
+    fn send_to_presence_peer(
+        &self,
+        remote_peer: &str,
+        stanza: String,
+    ) -> impl Future<Output = bool> + Send;
 }

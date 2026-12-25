@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import re
 import socket
 import ssl
@@ -226,13 +227,14 @@ def chat(directory, first_password, second_password):
     """Applications sign in and exchange messages; each message arrives once."""
     context = ssl.create_default_context(cafile=directory / "ca.crt")
 
-    def sign_in(username, password):
-        return xmpp_probe.Client(username, password, DOMAIN, context=context)
+    def sign_in(username, password, resource=None):
+        return xmpp_probe.Client(username, password, DOMAIN, context=context, resource=resource)
 
     first = sign_in("first-user", first_password)
     second = sign_in("second-user", second_password)
     first.send(second.address, "while-online")
     assert second.receive() == "while-online"
+    chat_on_arrival(first, second)
     second.settle()
     assert second.requests, "the server never asked for an acknowledgement"
     second.close()
@@ -246,6 +248,9 @@ def chat(directory, first_password, second_password):
     second.close()
     second = sign_in("second-user", second_password)
     assert second.receive(seconds=5) is None, "an acknowledged message came again"
+    second.close()
+    login_after_a_broken_one(first, lambda: sign_in("second-user", second_password, "phone"))
+    second = sign_in("second-user", second_password)
 
     # A contact is visible from the approval until its removal.
     first.subscription(second.address, "subscribe")
@@ -262,6 +267,38 @@ def chat(directory, first_password, second_password):
     second = sign_in("second-user", "another long password")
     removed = second.remove_account()
     assert removed.get("type") == "result", ET.tostring(removed).decode()
+
+
+def chat_on_arrival(first, second):
+    """A message that is sent at the moment the recipient becomes available arrives now."""
+    for number in range(60):
+        second.write("<presence type='unavailable'/>")
+        assert second.ping() is not None and first.ping() is not None
+        steps = [
+            lambda: second.write("<presence/>"),
+            lambda: first.send(second.address, f"on-arrival-{number}"),
+        ]
+        random.shuffle(steps)
+        steps[0]()
+        time.sleep(random.uniform(0, 0.01))
+        steps[1]()
+        assert second.receive() == f"on-arrival-{number}"
+
+
+def login_after_a_broken_one(first, sign_in):
+    """A connection that breaks while it receives offline messages does not hold them back."""
+    for number in range(8):
+        sent = [f"broken-{number}-{part}" for part in range(12)]
+        for text in sent:
+            first.send("second-user@" + DOMAIN, text)
+        assert first.ping() is not None
+        broken = sign_in()
+        time.sleep(random.uniform(0, 0.05))
+        broken.abort()
+        phone = sign_in()
+        assert [phone.receive() for _ in sent] == sent
+        phone.settle(1)
+        phone.close()
 
 
 def everything_returns_after_a_reboot():

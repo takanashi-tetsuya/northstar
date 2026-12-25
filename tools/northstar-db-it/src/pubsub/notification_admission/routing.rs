@@ -29,6 +29,8 @@ impl NotificationAdmission for Ports {
     }
 }
 
+impl northstar_stream::away_streams::AwayStreams for Ports {}
+
 impl PubSubNotificationPorts for Ports {
     async fn remote_nodes(&self, _: &str) -> anyhow::Result<Vec<String>> {
         Ok(Vec::new())

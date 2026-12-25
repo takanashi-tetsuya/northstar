@@ -2,12 +2,18 @@ use super::presence_service::IsolatedDatabase;
 use northstar_auth_postgres::users::{create_user, User};
 use northstar_roster_postgres::privacy::{replace_privacy_list, set_active_privacy_list};
 use northstar_roster_postgres::roster::block_jids;
+use northstar_session_application::sm_teardown::ReplacedResource;
 use northstar_session_application::sm_teardown_presence::{
     DirectedGrant, ExactPresenceAcceptance, SmTeardownPresenceService, TerminalOwner,
     TerminalPresenceRepository, TerminalPresenceRequest, TerminalPresenceTarget, TerminalRoute,
     TerminalRouteCandidate,
 };
+use northstar_session_postgres::capacity::{
+    publish_binding_live_session_in_transaction, reserve_live_session_in_transaction,
+    LiveSessionReservation,
+};
 use northstar_stream::{
+    away_streams::{AwayStream, TestAwayStreams},
     local_routes::session::test_online_session,
     session_cleanup::unavailable::{SessionCleanupUnavailable, SessionCleanupUnavailablePorts},
 };
@@ -75,6 +81,91 @@ fn live<'a>(
         available: false,
         directed,
         local_domain: "example.test",
+    }
+}
+
+fn snapshot(directed_presence: Vec<String>) -> sm::SmSessionSnapshot {
+    sm::SmSessionSnapshot {
+        inbound_h: 0,
+        outbound_h: 0,
+        acked_h: 0,
+        available: false,
+        carbons: false,
+        priority: 0,
+        blocklist_requested: false,
+        roster_requested: false,
+        roster_version: None,
+        active_privacy_list: None,
+        privacy_requested: false,
+        peer_ip: "127.0.0.1".parse().unwrap(),
+        user_agent_id: None,
+        joined_rooms: Vec::new(),
+        directed_presence,
+        last_presence: None,
+        unacked: Vec::new(),
+    }
+}
+
+async fn stream(
+    pool: &PgPool,
+    owner: &User,
+    connection: Uuid,
+    token: [u8; 32],
+    snapshot: &sm::SmSessionSnapshot,
+) -> Uuid {
+    sm::create_sm_session(
+        pool,
+        &northstar_session_core::SessionEntropy::default(),
+        &token,
+        owner.id,
+        owner.auth_generation,
+        &format!("{}@example.test/phone", owner.username),
+        "phone",
+        "example.test",
+        connection,
+        snapshot,
+        300,
+        30,
+    )
+    .await
+    .unwrap()
+}
+
+async fn suspend(pool: &PgPool, session: Uuid, connection: Uuid, snapshot: &sm::SmSessionSnapshot) {
+    assert!(
+        sm::suspend_sm_session(pool, session, connection, snapshot, 300, 64, 65_536)
+            .await
+            .unwrap()
+    );
+}
+
+/// `peer` gets the presence of `owner`.
+async fn contacts(pool: &PgPool, owner: &User, peer: &User) {
+    for (actor, from, target, to, kind) in [
+        (
+            peer.id,
+            BARE_PEER,
+            owner.id,
+            "alice@example.test",
+            "subscribe",
+        ),
+        (
+            owner.id,
+            "alice@example.test",
+            peer.id,
+            BARE_PEER,
+            "subscribed",
+        ),
+    ] {
+        let stanza = format!("<presence from='{from}' to='{to}' type='{kind}'/>");
+        assert!(
+            northstar_workflows::roster::transition_local_presence_subscription(
+                pool, actor, from, target, to, kind, &stanza,
+            )
+            .await
+            .unwrap()
+            .is_some()
+        );
     }
 }
 
@@ -191,32 +282,7 @@ async fn live_capture_freezes_terminal_selector_and_recipient_policy() {
     let mut route = candidate(&peer);
     route.expects_active = true;
     let connection = Uuid::new_v4();
-    for (actor, from, target, to, kind) in [
-        (
-            peer.id,
-            BARE_PEER,
-            owner.id,
-            "alice@example.test",
-            "subscribe",
-        ),
-        (
-            owner.id,
-            "alice@example.test",
-            peer.id,
-            BARE_PEER,
-            "subscribed",
-        ),
-    ] {
-        let stanza = format!("<presence from='{from}' to='{to}' type='{kind}'/>");
-        assert!(
-            northstar_workflows::roster::transition_local_presence_subscription(
-                &db.pool, actor, from, target, to, kind, &stanza,
-            )
-            .await
-            .unwrap()
-            .is_some()
-        );
-    }
+    contacts(&db.pool, &owner, &peer).await;
     for (account, connection) in [(owner.id, connection), (peer.id, route.route.connection_id)] {
         assert!(matches!(
             replace_privacy_list(&db.pool, account, &recipient_rule(PrivacyAction::Allow))
@@ -293,7 +359,12 @@ async fn live_capture_freezes_terminal_selector_and_recipient_policy() {
     db.finish().await;
 }
 
-struct LocalOnly;
+#[derive(Default)]
+struct LocalOnly {
+    away: Arc<TestAwayStreams>,
+}
+
+northstar_stream::delegate_away_streams!(LocalOnly, away);
 
 impl SessionCleanupUnavailablePorts for LocalOnly {
     async fn capture_remote_routes(&self, _: &str) -> anyhow::Result<Vec<TerminalRouteCandidate>> {
@@ -330,7 +401,7 @@ async fn rebind_during_directed_withdrawal_does_not_retarget_acceptance() {
     let unavailable = Arc::new(SessionCleanupUnavailable::new(
         SmTeardownPresenceService::new(PostgresSmTeardownPresenceRepository::new(db.pool.clone())),
         Arc::clone(&sessions),
-        LocalOnly,
+        LocalOnly::default(),
         "example.test".to_owned(),
     ));
     let (old_session, mut old_queue) = test_online_session(
@@ -381,52 +452,139 @@ async fn rebind_during_directed_withdrawal_does_not_retarget_acceptance() {
 
 #[tokio::test]
 #[ignore = "requires a random-schema TEST_DATABASE_URL"]
+async fn suspended_resources_learn_that_another_one_is_gone() {
+    let db = IsolatedDatabase::create("terminal_suspended").await;
+    let owner = user(&db.pool, "alice").await;
+    let peer = user(&db.pool, "bob").await;
+    let away = |account: &User, full_jid: &str, available| AwayStream {
+        account_id: account.id,
+        auth_generation: account.auth_generation,
+        connection_id: Uuid::new_v4(),
+        full_jid: full_jid.to_owned(),
+        suspended: true,
+        available,
+        ..AwayStream::default()
+    };
+    // The queue of a connection that has just ended is closed.
+    let ending = away(&owner, "alice@example.test/ending", true);
+    let (session, queue) = test_online_session(
+        owner.id,
+        owner.auth_generation,
+        ending.connection_id,
+        "ending",
+        4,
+    );
+    drop(queue);
+    let sessions = Arc::<dashmap::DashMap<_, _>>::default();
+    sessions.insert(ending.full_jid.clone(), session);
+    let connection = Uuid::new_v4();
+    let own = AwayStream {
+        connection_id: connection,
+        ..away(&owner, SOURCE, true)
+    };
+    let away = Arc::new(TestAwayStreams::new(vec![
+        own,
+        ending,
+        away(&owner, "alice@example.test/laptop", true),
+        away(&owner, "alice@example.test/silent", false),
+        away(&peer, PEER, true),
+        away(&peer, "bob@example.test/other", true),
+    ]));
+    let unavailable = SessionCleanupUnavailable::new(
+        SmTeardownPresenceService::new(PostgresSmTeardownPresenceRepository::new(db.pool.clone())),
+        sessions,
+        LocalOnly {
+            away: Arc::clone(&away),
+        },
+        "example.test".to_owned(),
+    );
+    // Presence was directed at one resource of a stranger.
+    let directed = [grant(&candidate(&peer).route)];
+    let mut request = live(&owner, connection, &directed);
+    request.available = true;
+    let audience = unavailable.capture(request).await.unwrap().unwrap();
+    unavailable.publish(audience).await.unwrap();
+    let mut kept = away.take_kept();
+    kept.sort();
+    let resources: Vec<_> = kept.iter().map(|(full_jid, _)| full_jid.as_str()).collect();
+    assert_eq!(
+        resources,
+        ["alice@example.test/ending", "alice@example.test/laptop"]
+    );
+    assert!(kept[0].1.contains("type='unavailable'") && kept[0].1.contains(SOURCE));
+    db.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a random-schema TEST_DATABASE_URL"]
+async fn a_suspended_recipient_keeps_the_privacy_list_it_has_selected() {
+    let db = IsolatedDatabase::create("terminal_suspended_list").await;
+    let owner = user(&db.pool, "alice").await;
+    let peer = user(&db.pool, "bob").await;
+    contacts(&db.pool, &owner, &peer).await;
+    let connection = Uuid::new_v4();
+    let route = candidate(&peer);
+    let resource = route.route.connection_id;
+    let suspended = snapshot(Vec::new());
+    let session = stream(&db.pool, &peer, resource, [22; 32], &suspended).await;
+    suspend(&db.pool, session, resource, &suspended).await;
+    let repository = PostgresSmTeardownPresenceRepository::new(db.pool.clone());
+    for (default, selected, admitted) in [
+        (PrivacyAction::Allow, None, true),
+        (PrivacyAction::Deny, None, false),
+        (PrivacyAction::Deny, Some(PrivacyAction::Allow), true),
+        (PrivacyAction::Allow, Some(PrivacyAction::Deny), false),
+    ] {
+        let mut list = recipient_rule(default);
+        list.name = "default".into();
+        replace_privacy_list(&db.pool, peer.id, &list)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO privacy_default_lists(owner_id,list_name) VALUES($1,'default')
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(peer.id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+        if let Some(action) = selected {
+            replace_privacy_list(&db.pool, peer.id, &recipient_rule(action))
+                .await
+                .unwrap();
+            sqlx::query("UPDATE sm_resume_sessions SET active_privacy_list='selected' WHERE id=$1")
+                .bind(session)
+                .execute(&db.pool)
+                .await
+                .unwrap();
+        }
+        let mut request = live(&owner, connection, &[]);
+        request.available = true;
+        let captured = repository
+            .capture_terminal_presence(&request, std::slice::from_ref(&route))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            !captured.targets.is_empty(),
+            admitted,
+            "{default:?} {selected:?}"
+        );
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a random-schema TEST_DATABASE_URL"]
 async fn sm_expiry_captures_directed_only_grants_from_an_unavailable_source() {
     let db = IsolatedDatabase::create("terminal_sm_expiry").await;
     let owner = user(&db.pool, "alice").await;
     let peer = user(&db.pool, "bob").await;
     let route = candidate(&peer);
     let connection = Uuid::new_v4();
-    let snapshot = sm::SmSessionSnapshot {
-        inbound_h: 0,
-        outbound_h: 0,
-        acked_h: 0,
-        available: false,
-        carbons: false,
-        priority: 0,
-        blocklist_requested: false,
-        roster_requested: false,
-        roster_version: None,
-        active_privacy_list: None,
-        privacy_requested: false,
-        peer_ip: "127.0.0.1".parse().unwrap(),
-        user_agent_id: None,
-        joined_rooms: Vec::new(),
-        directed_presence: vec![grant(&route.route)],
-        last_presence: None,
-        unacked: Vec::new(),
-    };
-    let session = sm::create_sm_session(
-        &db.pool,
-        &northstar_session_core::SessionEntropy::default(),
-        &[21; 32],
-        owner.id,
-        owner.auth_generation,
-        SOURCE,
-        "phone",
-        "example.test",
-        connection,
-        &snapshot,
-        300,
-        30,
-    )
-    .await
-    .unwrap();
-    assert!(
-        sm::suspend_sm_session(&db.pool, session, connection, &snapshot, 300, 64, 65_536)
-            .await
-            .unwrap()
-    );
+    let snapshot = snapshot(vec![grant(&route.route)]);
+    let session = stream(&db.pool, &owner, connection, [21; 32], &snapshot).await;
+    suspend(&db.pool, session, connection, &snapshot).await;
     sqlx::query("UPDATE sm_resume_sessions SET expires_at=clock_timestamp() WHERE id=$1")
         .bind(session)
         .execute(&db.pool)
@@ -464,6 +622,131 @@ async fn sm_expiry_captures_directed_only_grants_from_an_unavailable_source() {
         sm::finalize_sm_teardown(&db.pool, session, claimed.teardown_token)
             .await
             .unwrap()
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a random-schema TEST_DATABASE_URL"]
+async fn a_new_connection_ends_only_the_stream_it_replaced() {
+    let db = IsolatedDatabase::create("terminal_replaced").await;
+    let owner = user(&db.pool, "alice").await;
+    let entropy = northstar_session_core::SessionEntropy::default();
+    let snapshot = snapshot(Vec::new());
+    let old = Uuid::new_v4();
+    let old_stream = stream(&db.pool, &owner, old, [21; 32], &snapshot).await;
+    suspend(&db.pool, old_stream, old, &snapshot).await;
+    let new = Uuid::new_v4();
+    let take = async |full_jid: &str, connection_id: Uuid| -> Vec<Uuid> {
+        sm::take_replaced_sm_sessions(
+            &db.pool,
+            &entropy,
+            &ReplacedResource {
+                user_id: owner.id,
+                full_jid,
+                connection_id,
+            },
+            30,
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|snapshot| snapshot.session_id)
+        .collect()
+    };
+    let mut tx = db.pool.begin().await.unwrap();
+    assert_eq!(
+        reserve_live_session_in_transaction(&mut tx, new, owner.id, SOURCE, 60, true)
+            .await
+            .unwrap(),
+        LiveSessionReservation::ReplacedResumable
+    );
+    tx.commit().await.unwrap();
+    // Until its bind is complete, the client can still resume the old stream.
+    assert!(take(SOURCE, new).await.is_empty());
+    let mut tx = db.pool.begin().await.unwrap();
+    assert!(
+        publish_binding_live_session_in_transaction(&mut tx, new, owner.id, SOURCE, 60)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    let new_stream = stream(&db.pool, &owner, new, [22; 32], &snapshot).await;
+    assert!(take("alice@example.test/other", new).await.is_empty());
+    assert!(take(SOURCE, old).await.is_empty());
+    assert_eq!(take(SOURCE, new).await, [old_stream]);
+    // It is leased to that teardown now.
+    assert!(take(SOURCE, new).await.is_empty());
+    let left: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM sm_resume_sessions WHERE claim_token IS NULL")
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(left, [new_stream]);
+    db.finish().await;
+}
+
+#[tokio::test]
+#[ignore = "requires a random-schema TEST_DATABASE_URL"]
+async fn contacts_keep_a_resource_that_has_a_new_connection() {
+    let db = IsolatedDatabase::create("terminal_successor").await;
+    let owner = user(&db.pool, "alice").await;
+    let peer = user(&db.pool, "bob").await;
+    let stranger = user(&db.pool, "carol").await;
+    contacts(&db.pool, &owner, &peer).await;
+    let route = candidate(&peer);
+    let mut other = candidate(&stranger);
+    other.route.full_jid = "carol@example.test/phone".to_owned();
+    let directed = [
+        grant(&route.route),
+        DirectedGrant {
+            scope: "carol@example.test".to_owned(),
+            route: other.route.clone(),
+        }
+        .encode(),
+    ];
+    let old = Uuid::new_v4();
+    let mut request = live(&owner, old, &directed);
+    request.available = true;
+    let mut own = candidate(&owner);
+    own.route.full_jid = SOURCE.to_owned();
+    let repository = PostgresSmTeardownPresenceRepository::new(db.pool.clone());
+    let told = async |request: &_, connection: Uuid, available: bool| -> Vec<String> {
+        let mut own = own.clone();
+        own.route.connection_id = connection;
+        own.available = available;
+        let mut told: Vec<_> = repository
+            .capture_terminal_presence(request, &[route.clone(), other.clone(), own])
+            .await
+            .unwrap()
+            .unwrap()
+            .targets
+            .into_iter()
+            .map(|target| match target {
+                TerminalPresenceTarget::Route { scope, .. } => scope,
+                TerminalPresenceTarget::External(peer) => peer,
+            })
+            .collect();
+        told.sort_unstable();
+        told
+    };
+    // The connection itself, or a new one that is not available yet.
+    let everybody = [BARE_PEER, "carol@example.test"];
+    assert_eq!(told(&request, old, true).await, everybody);
+    assert_eq!(told(&request, Uuid::new_v4(), false).await, everybody);
+    // Contacts have the presence of the new connection. Somebody who got
+    // presence only from the old one does not see the new one.
+    let only_the_stranger = ["carol@example.test"];
+    assert_eq!(
+        told(&request, Uuid::new_v4(), true).await,
+        only_the_stranger
+    );
+    // Also when the old connection was available to nobody else.
+    request.available = false;
+    assert_eq!(told(&request, old, true).await, everybody);
+    assert_eq!(
+        told(&request, Uuid::new_v4(), true).await,
+        only_the_stranger
     );
     db.finish().await;
 }

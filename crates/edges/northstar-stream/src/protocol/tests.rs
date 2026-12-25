@@ -47,8 +47,8 @@ async fn protocol_sm_entries_retain_distinct_turns_and_actual_returned_outcomes(
     assert!(host.events.lock().unwrap().is_empty());
 }
 
-#[test]
-fn suspension_flushes_csi_deferred_stanzas_into_the_sm_replay_fifo_within_budget() {
+#[tokio::test]
+async fn what_was_not_sent_joins_the_replay_of_a_suspended_stream_or_ends_it() {
     let host = TestHost::new();
     let governor = northstar_session_application::sm_capacity::SmMemoryGovernor::new(
         1024 * 1024,
@@ -60,7 +60,9 @@ fn suspension_flushes_csi_deferred_stanzas_into_the_sm_replay_fifo_within_budget
     .unwrap();
     let bob = "<presence from='bob@example.test/Phone'><show>away</show></presence>";
     let carol = "<presence from='carol@example.test/Desk'><show>dnd</show></presence>";
-    for (max_unacked_stanzas, kept) in [(32, 2), (1, 1), (0, 0)] {
+    let message = "<message from='room@conference.example.test/bob'><body>1</body></message>";
+    let all = [message, bob, carol];
+    for (max_unacked_stanzas, kept) in [(32, 3), (3, 3), (2, 2), (0, 0)] {
         let mut session = host.session();
         session.sm.enabled = true;
         session.sm.outbound_h = 7;
@@ -75,14 +77,26 @@ fn suspension_flushes_csi_deferred_stanzas_into_the_sm_replay_fifo_within_budget
             let item = crate::outbound::OutboundItem::plain(stanza.to_owned());
             assert!(session.csi_filter_outbound(item).is_none());
         }
-        session.flush_csi_deferred_into_sm();
+        // The transport ends with two messages in its queue. The sender of one
+        // of them waits for its receipt and delivers it again.
+        let (queue, mut transport) = tokio::sync::mpsc::channel(8);
+        let (receipt, _) = tokio::sync::mpsc::unbounded_channel();
+        for item in [
+            crate::outbound::OutboundItem::plain(message.to_owned()),
+            crate::outbound::OutboundItem::with_transport_receipt(message.to_owned(), receipt),
+        ] {
+            queue.try_send(item).unwrap();
+        }
+        crate::session::StreamSession::keep_unsent(&mut session, &mut transport).await;
+        assert!(queue.is_closed());
+        assert_eq!(session.flush_unsent_into_sm(), kept == all.len());
         let replay = session
             .sm
             .unacked
             .iter()
             .map(|entry| entry.stanza.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(replay, [bob, carol][..kept], "{max_unacked_stanzas}");
+        assert_eq!(replay, all[..kept], "{max_unacked_stanzas}");
         assert!(session
             .sm
             .unacked
@@ -91,9 +105,14 @@ fn suspension_flushes_csi_deferred_stanzas_into_the_sm_replay_fifo_within_budget
         assert_eq!(session.sm.outbound_h, 7 + kept as u32);
         let reserved = session.sm.capacity.as_ref().unwrap().reserved_bytes();
         assert_eq!(Some(reserved), session.sm_resident_bytes());
-        // The flush drained the queue whether or not the stanzas fitted.
-        session.flush_csi_deferred_into_sm();
+        // Nothing is added a second time.
+        if kept == all.len() {
+            assert!(session.flush_unsent_into_sm());
+        }
         assert_eq!(session.sm.unacked.len(), kept);
+        // Something found no room in the queue and is lost.
+        session.outbound.disconnect_backpressured_transport();
+        assert!(!session.flush_unsent_into_sm());
     }
 }
 
@@ -1358,7 +1377,8 @@ async fn bind2_defers_the_same_busy_replay_until_transport_publication() {
             .load(Ordering::SeqCst),
         1
     );
-    assert!(session.bind2_mam_catchup);
+    let key = session.full_jid.as_deref().unwrap();
+    assert!(host.routes.get(key).unwrap().bind2_mam_catchup);
     let (bytes, holder) = replies.into_parts();
     assert!(bytes[0].contains(concat!(
         "<metadata xmlns='urn:xmpp:mam:2'>",
@@ -1432,7 +1452,6 @@ async fn bind2_without_mam_skips_archive_metadata_and_catchup() {
             .load(Ordering::SeqCst),
         0
     );
-    assert!(!session.bind2_mam_catchup);
     let key = session.full_jid.as_deref().unwrap();
     assert!(!host.routes.get(key).unwrap().bind2_mam_catchup);
     holder.recording().unwrap();

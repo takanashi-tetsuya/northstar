@@ -1,6 +1,7 @@
 //! Persists and validates SM snapshots and unacknowledged queues with exact durable source ownership.
 
 use super::*;
+use northstar_session_application::sm_suspension::{AwayStream, ResourceQueue, ResourceStanza};
 
 /// Remove only the named MUC memberships from one exact live SM owner.  This
 /// narrow reconciliation primitive is used after a post-replay local ABA
@@ -79,12 +80,8 @@ pub async fn append_suspended_sm_stanza(
     }
     // The capability locks the suspended session, keeps one stanza per
     // volatile source, applies the queue limits and advances the outbound
-    // counter in one statement. Validated configuration never exceeds its
-    // own ceilings of 16384 stanzas and 64 MiB.
-    let max_stanzas = i64::try_from(max_stanzas).unwrap_or(i64::MAX).min(16_384);
-    let max_bytes = i64::try_from(max_bytes)
-        .unwrap_or(i64::MAX)
-        .min(64 * 1024 * 1024);
+    // counter in one statement.
+    let (max_stanzas, max_bytes) = queue_limits(max_stanzas, max_bytes);
     sqlx::query_scalar::<_, Option<bool>>(
         "SELECT northstar_sm_queue_append_suspended($1,$2,$3,$4,$5)",
     )
@@ -96,6 +93,87 @@ pub async fn append_suspended_sm_stanza(
     .fetch_one(pool)
     .await?
     .context("SM queue capability refused the suspended append")
+}
+
+/// Validated configuration never exceeds the ceilings of the capability,
+/// 16384 stanzas and 64 MiB.
+fn queue_limits(max_stanzas: usize, max_bytes: usize) -> (i64, i64) {
+    (
+        i64::try_from(max_stanzas).unwrap_or(i64::MAX).min(16_384),
+        i64::try_from(max_bytes)
+            .unwrap_or(i64::MAX)
+            .min(64 * 1024 * 1024),
+    )
+}
+
+/// Append a stanza to the suspended stream of one resource, whichever node
+/// suspended it.
+pub async fn append_resource_sm_stanza(
+    pool: &PgPool,
+    stanza: ResourceStanza<'_>,
+    max_stanzas: usize,
+    max_bytes: usize,
+) -> Result<ResourceQueue> {
+    let full_jid = northstar_xmpp_types::jid::canonical_session_key(stanza.full_jid)?;
+    let (max_stanzas, max_bytes) = queue_limits(max_stanzas, max_bytes);
+    let answer: Option<String> =
+        sqlx::query_scalar("SELECT northstar_sm_queue_append_resource($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+            .bind(stanza.account_id)
+            .bind(full_jid)
+            .bind(stanza.sender)
+            .bind(stanza.room)
+            .bind(Uuid::new_v4())
+            .bind(stanza.stanza)
+            .bind(stanza.screened)
+            .bind(max_stanzas)
+            .bind(max_bytes)
+            .fetch_one(pool)
+            .await?;
+    Ok(match answer.as_deref() {
+        Some("queued") => ResourceQueue::Queued,
+        Some("full") => ResourceQueue::Full,
+        Some("pending") => ResourceQueue::Pending,
+        Some("absent") => ResourceQueue::Absent,
+        Some("restricted") => ResourceQueue::Restricted,
+        other => anyhow::bail!("SM queue capability refused the stanza of a resource: {other:?}"),
+    })
+}
+
+/// The streams of the named local accounts that no connection in `known` serves,
+/// whichever node has them.
+pub async fn account_sm_streams(
+    pool: &PgPool,
+    names: &[String],
+    known: &[Uuid],
+    with_presence: bool,
+) -> Result<Vec<AwayStream>> {
+    sqlx::query("SELECT * FROM northstar_sm_account_streams($1,$2,$3)")
+        .bind(names)
+        .bind(known)
+        .bind(with_presence)
+        .fetch_all(pool)
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(AwayStream {
+                id: row.try_get("id")?,
+                account_id: row.try_get("user_id")?,
+                auth_generation: row.try_get("auth_generation")?,
+                connection_id: row.try_get("connection_id")?,
+                full_jid: row.try_get("full_jid")?,
+                suspended: row.try_get("suspended")?,
+                available: row.try_get("available")?,
+                priority: row.try_get("priority")?,
+                carbons: row.try_get("carbons")?,
+                blocklist_requested: row.try_get("blocklist_requested")?,
+                privacy_requested: row.try_get("privacy_requested")?,
+                restricted: row.try_get("restricted")?,
+                joined_rooms: serde_json::from_value(row.try_get("joined_rooms")?)
+                    .context("invalid rooms of a stream")?,
+                last_presence: row.try_get("last_presence")?,
+            })
+        })
+        .collect()
 }
 
 pub(crate) async fn update_snapshot(

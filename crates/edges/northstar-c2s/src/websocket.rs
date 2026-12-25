@@ -263,8 +263,8 @@ pub async fn websocket_connection<H: C2sHost>(
                 tracing::warn!(%peer_ip, "closed slow WebSocket XMPP client after an ordered outbound delivery could not be queued; recoverable messages remain available for replay and committed state will resynchronize after reconnect");
                 break;
             }
+            // After the loop, a stream that is revoked for good loses its resumption.
             _ = signals.revoked() => {
-                session.forbid_sm_resume();
                 let reason = signals.revocation_reason();
                 websocket_terminate(&mut socket, &session, reason, &mut terminal_sequence).await;
                 break;
@@ -537,7 +537,7 @@ pub async fn websocket_connection<H: C2sHost>(
     // A session-policy disconnect can win while a socket write is pending.
     // Preserve resumability for transport/backpressure failures, but never for
     // an explicit administrative or certificate-driven session revocation.
-    if signals.is_revoked() {
+    if signals.forbids_resumption() {
         session.forbid_sm_resume();
     }
     if needs_shutdown_terminal_sequence(
@@ -550,7 +550,7 @@ pub async fn websocket_connection<H: C2sHost>(
             .unwrap_or(TerminationReason::Shutdown);
         websocket_terminate(&mut socket, &session, reason, &mut terminal_sequence).await;
     }
-    finish_protocol_session(&mut session, transport).await;
+    finish_protocol_session(&mut session, &mut rx, transport).await;
 }
 
 /// Asks for the acknowledgement of what was just written, unless a request is already on the way. False once the write

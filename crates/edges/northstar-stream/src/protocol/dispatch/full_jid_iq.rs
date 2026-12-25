@@ -116,11 +116,15 @@ impl<H: SessionHost> ProtocolSession<H> {
             }
             return Ok(rejected_handoff(id, request));
         }
-        Ok(if request {
-            Action::Send(stanza_error(root, "cancel", "service-unavailable"))
-        } else {
-            Action::None
-        })
+        if !request {
+            self.host.keep_iq_answer(to, from, &rewritten).await;
+            return Ok(Action::None);
+        }
+        Ok(Action::Send(stanza_error(
+            root,
+            "cancel",
+            "service-unavailable",
+        )))
     }
 }
 

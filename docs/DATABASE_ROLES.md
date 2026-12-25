@@ -2634,6 +2634,29 @@ need:
   `northstar_mix_invitation_consume` (`0211`) refuses an invitation whose inviter is banned from
   the channel.
 
+[Migration `0267`](../migrations/0267_stranger_share_corrections.sql) replaces the bodies of
+`northstar_offline_queue_share` and `northstar_mix_invitation_issue`. A sender whose domain the
+database cannot judge is a stranger, only the room and PubSub services of this server share the
+part of its rooms, and the invitations of a banned inviter are deleted. Signatures and grants do
+not change.
+
+[Migration `0268`](../migrations/0268_replaced_and_suspended_streams.sql) replaces the body of
+`northstar_sm_take_teardown`. Its new scope `replaced` selects the resumable streams of one full
+JID whose place the connection in `requested_id` has taken; it selects nothing unless that
+connection holds the session lease of the full JID. Signature and grants do not change. The new
+runtime definer `northstar_sm_queue_append_resource` finds the resumable stream of one account and
+full JID and appends to its queue through `northstar_sm_queue_append_suspended`, with the same
+limits; when it gets a room, only for a stream that has sent presence to that room. A stranger of
+another server fills at most a quarter of the queue, unless the stream has sent presence to that
+address. The function answers `restricted` when the client has selected a privacy list that the
+caller has not applied. Runtime still
+has no privilege on `sm_resume_stanzas`. The body of `northstar_sm_queue_append_suspended` changes
+too: a stream whose queue has no room for a stanza can no longer be resumed, its teardown is due at
+once, and its lease on the full JID ends. The second new runtime definer `northstar_sm_account_streams` lists the resumable and
+connected streams of the named local accounts with what a delivery has to know about them:
+availability, priority, Carbons, requested lists, joined rooms and, when asked for, the last
+presence. It returns neither queues nor tokens and changes nothing.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

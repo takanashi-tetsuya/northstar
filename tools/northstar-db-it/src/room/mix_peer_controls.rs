@@ -279,7 +279,10 @@ async fn a_delivery_names_its_sender_to_the_claiming_worker_only() -> Result<()>
                     .context("bound account")?;
                 assert_eq!(claimed.account_id, account);
                 assert_eq!(claimed.sender, Some(MixRealJid::parse(SENDER)?));
-                assert!(!row.stanza.contains(SENDER), "{}", row.stanza);
+                // The template is addressed to any one of the recipients, and
+                // the worker addresses it to each of them.
+                let delivered = northstar_xml_builder::rewrite::set_to(&row.stanza, RECIPIENT);
+                assert!(!delivered.contains(SENDER), "{delivered}");
                 from_sender += 1;
             }
             assert!(

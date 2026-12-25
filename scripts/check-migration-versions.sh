@@ -4650,6 +4650,19 @@ if [ "$(grep -c '^CREATE FUNCTION ' "$roster_log_migration")" -ne 1 ] \
 fi
 echo "migration 0264 bounds the roster change log of one account by its size"
 
+# Migration 0265 checks the lease of a PubSub delivery on the row it locked. It
+# replaces one capability and changes nothing else.
+pubsub_claim_once_migration="migrations/0265_pubsub_outbox_claim_once.sql"
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION northstar_pubsub_outbox_claim($' "$pubsub_claim_once_migration")" -ne 1 ] \
+    || [ "$(grep -c 'FUNCTION ' "$pubsub_claim_once_migration")" -ne 4 ] \
+    || [ "$(grep -Fc 'AND (current.lease_until IS NULL OR current.lease_until <= pg_catalog.clock_timestamp())' "$pubsub_claim_once_migration")" -ne 2 ] \
+    || [ "$(grep -c 'SECURITY DEFINER' "$pubsub_claim_once_migration")" -ne 1 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|DROP|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b' "$pubsub_claim_once_migration"; then
+    echo "migration 0265 must only check the lease of a PubSub delivery on the locked row" >&2
+    exit 1
+fi
+echo "migration 0265 leases a PubSub delivery to one worker only"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

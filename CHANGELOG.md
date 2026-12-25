@@ -202,6 +202,8 @@ operators. This list contains all of them.
   dropped as malformed, so nobody learned that the address does not exist or
   that a limit was reached. A server that writes the namespace on every element
   is understood as well.
+- Send a PubSub or PEP notification once in a cluster. Two nodes that looked for
+  work at the same moment could both take it (migration `0265`).
 - Hand the answers of the MIX service of another server to the client that
   asked it. Asking for the channels and reading the archive of a channel got no
   answer, and errors and private messages of a channel were lost.

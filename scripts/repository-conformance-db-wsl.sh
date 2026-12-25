@@ -147,6 +147,7 @@ conformance_tests=(
   pubsub::pubsub_outbox_capabilities::pubsub_outbox_capabilities_check_identity_capacity_and_tokens
   pubsub::pubsub_outbox_capabilities::pubsub_outbox_enqueues_serialize_on_the_shard_capacity_row
   pubsub::pubsub_outbox_capabilities::pubsub_outbox_claims_skip_locked_rows_and_fence_their_token
+  pubsub::pubsub_outbox_capabilities::pubsub_outbox_claims_give_a_delivery_to_one_worker
   pubsub::pubsub_outbox_capabilities::pubsub_outbox_gives_each_publisher_a_share
   pubsub::pubsub_outbox_capabilities::pubsub_outbox_leaves_half_of_the_capacity_to_pep
   pubsub::pubsub_outbox_capabilities::pubsub_outbox_takes_one_publish_to_a_full_node

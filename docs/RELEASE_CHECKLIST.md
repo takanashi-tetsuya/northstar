@@ -554,6 +554,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0264`](../migrations/0264_roster_log_size.sql),
   which limits the size of the roster change log of an account and rewrites that
   table once. Grants do not change. Nodes can be upgraded one by one.
+- [ ] Apply [migration `0265`](../migrations/0265_pubsub_outbox_claim_once.sql),
+  which stops two nodes of a cluster from sending the same PubSub or PEP
+  notification. Grants do not change. Nodes can be upgraded one by one.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

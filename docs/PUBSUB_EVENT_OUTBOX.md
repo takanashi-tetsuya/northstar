@@ -54,7 +54,8 @@ Unrelated nodes have no shared user-visible total order.
 Workers claim bounded batches using `FOR UPDATE SKIP LOCKED`. Only the head of
 a source/recipient ordering stream is eligible, and candidates are interleaved by target domain
 to prevent a large domain from monopolizing a batch. Claims have fenced UUID
-leases that the database draws. An expired lease can be taken over by another
+leases that the database draws, and since migration `0265` two workers never
+lease the same delivery at once. An expired lease can be taken over by another
 process; an obsolete worker cannot acknowledge, retry or dead-letter it, and a
 lapsed lease is never renewed. Since migration `0225` the runtime role
 reaches these tables only through the capabilities described in

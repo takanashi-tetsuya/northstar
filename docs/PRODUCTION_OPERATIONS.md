@@ -2183,6 +2183,11 @@ removes what exceeds the limit; look at its size before the upgrade with
 that knows only a removed version gets the full roster once. Grants do not
 change, and nodes can be upgraded one by one.
 
+[Migration `0265`](../migrations/0265_pubsub_outbox_claim_once.sql) replaces the
+function that hands out PubSub and PEP notifications. In a cluster, two nodes
+that asked at the same moment could both send one. Grants do not change, and
+nodes can be upgraded one by one.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

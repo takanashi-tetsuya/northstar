@@ -1911,7 +1911,7 @@ delivery id, and counts the shard (10,000 rows, 64 MiB) and the target
 domain (781 rows per shard) under the capacity rows `FOR UPDATE`, the rows and
 the order the `0085` trigger already locks; a full shard or domain returns
 `FALSE`, and since `0262` a publisher's full share does too. `northstar_pubsub_outbox_claim` takes due stream heads `FOR UPDATE
-SKIP LOCKED` and draws the lease token in the database; acknowledge, renew,
+SKIP LOCKED`, checks their lease on the locked row (since `0265`) and draws the lease token in the database; acknowledge, renew,
 retry and dead-letter match that token, renewal also needs an unexpired lease
 and delivery, and a dead letter records only `expired`, `attempt-limit` or
 `payload-integrity`. Expiry, dead-letter purge and idle stream cleanup take a
@@ -2611,6 +2611,10 @@ to less than 8 MiB of addresses, names and groups. The generated column
 `northstar_roster_log_trim` removes the oldest versions after each insert, but never the one just
 written. The trigger function is `SECURITY INVOKER`: it runs with the rights of the capability that
 writes the journal, and nobody else can execute it. Grants do not change.
+
+[Migration `0265`](../migrations/0265_pubsub_outbox_claim_once.sql) replaces the body of
+`northstar_pubsub_outbox_claim` (`0225`), which could lease one delivery to two workers of a
+cluster. Its signature, settings and grants do not change.
 
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether

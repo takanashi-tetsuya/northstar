@@ -850,6 +850,49 @@ async fn pubsub_outbox_gives_one_share_to_each_other_server() {
     empty_outbox(&pool).await;
 }
 
+/// A worker that waits for nothing still must not take a delivery that another
+/// one leased after its statement began.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_outbox_claims_give_a_delivery_to_one_worker() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    empty_outbox(&pool).await;
+    let source = node_of(&pool, &local_jid("claimed-once")).await;
+    let ids: Vec<Uuid> = (0..1_500).map(|_| Uuid::new_v4()).collect();
+    let mut setup = pool.begin().await.unwrap();
+    assert_eq!(
+        enqueue_all(&mut setup, &source, &ids, None, 10)
+            .await
+            .unwrap(),
+        1_500
+    );
+    setup.commit().await.unwrap();
+    // The pool has four connections.
+    let mut connections = Vec::new();
+    for _ in 0..4 {
+        connections.push(pool.acquire().await.unwrap());
+    }
+    let mut workers = Vec::new();
+    for mut connection in connections {
+        workers.push(tokio::spawn(async move {
+            let mut taken = Vec::new();
+            for _ in 0..60 {
+                taken.extend(claim(&mut connection, 20, 300).await);
+            }
+            taken
+        }));
+    }
+    let mut claimed = Vec::new();
+    for worker in workers {
+        claimed.extend(worker.await.unwrap());
+    }
+    let distinct: std::collections::HashSet<Uuid> = claimed.iter().map(|(id, _)| *id).collect();
+    assert_eq!(claimed.len(), distinct.len());
+    assert_eq!(distinct.len(), 1_500);
+    empty_outbox(&pool).await;
+}
+
 /// Publishes to many recipients, deliveries and an expiry run at the same
 /// time without waiting for each other in a circle, and the counters stay
 /// the sum of the rows, also when an account with deliveries is deleted.

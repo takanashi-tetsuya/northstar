@@ -2377,6 +2377,16 @@ export class OmemoManager {
     if (known) delete known.initial;
   }
 
+  // An own device that was there from the start but has no keys is probably
+  // gone. Whoever publishes keys under its id later must not be taken for it.
+  async settleKeylessDevices(descriptors) {
+    const initial = descriptors.filter(({ jid, id }) => (
+      jid === this.account && this.state.knownDevices?.[jid]?.[id]?.initial));
+    if (!initial.length) return;
+    for (const { jid, id } of initial) this.settleOwnDevice(new OMEMOAddress(jid, id).toString());
+    await this.store.persist();
+  }
+
   async setDeviceTrust(peer, deviceId, expectedIdentity, state, { axolotl = false } = {}) {
     if (!['tofu', 'verified', 'distrusted'].includes(state)) throw new Error('OMEMO 信任状态无效');
     const bundle = await this.fetchDeviceBundle({ jid: bareJid(peer), id: Number(deviceId), axolotl });
@@ -2669,6 +2679,7 @@ export class OmemoManager {
     const bundles = [];
     const failures = [];
     const excluded = [];
+    await this.settleKeylessDevices(descriptors.filter((_, index) => fetched[index].bundle === null));
     for (const [index, descriptor] of descriptors.entries()) {
       try {
         const { bundle, error } = fetched[index];
@@ -3018,6 +3029,7 @@ export class OmemoManager {
   }
 
   async inspectListed(found) {
+    const keyless = [];
     const inspected = await Promise.all(found.map(async (device) => {
       const { jid, id, axolotl } = device;
       const joined = () => ({
@@ -3026,7 +3038,10 @@ export class OmemoManager {
       });
       try {
         const bundle = await this.fetchDeviceBundle(device);
-        if (!bundle) return null;
+        if (!bundle) {
+          keyless.push(device);
+          return null;
+        }
         const identity = await this.acceptFirstUse(bundle);
         const identityKey = base64ToBuffer(bundle.identityKey);
         return {
@@ -3044,6 +3059,7 @@ export class OmemoManager {
         return { id, axolotl, fingerprint: null, trusted: false, error: error.message, ...joined() };
       }
     }));
+    await this.settleKeylessDevices(keyless);
     return inspected.filter(Boolean);
   }
 

@@ -675,6 +675,33 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
 }
 
 {
+  // An old device on the first list without keys is not trusted when somebody
+  // publishes keys under its id later. One with keys keeps its start.
+  const manager = managerFor();
+  const own = 'alice@example.test';
+  let persists = 0;
+  manager.state.deviceId = 7;
+  manager.state.axolotl = { identities: {}, trustDecisions: {}, sessions: {} };
+  manager.store = { persist: async () => { persists += 1; } };
+  manager.noteDevices(own, [8, 9]);
+  persists = 0;
+  const identity = Buffer.alloc(33, 9);
+  identity[0] = 5;
+  const published = { 9: { jid: own, id: 9, axolotl: true, identityKey: identity.toString('base64') } };
+  manager.fetchAxolotlBundle = async (_, id) => published[id] || null;
+  const listed = [8, 9].map((id) => ({ jid: own, id, axolotl: true }));
+  assert.equal(manager.awaitsConfirmation(manager.keysOf(true), `${own}.8`), false);
+  const devices = await manager.inspectListed(listed);
+  assert.deepEqual(devices.map(({ id, trustState }) => [id, trustState]), [[9, 'tofu']]);
+  assert.equal(manager.awaitsConfirmation(manager.keysOf(true), `${own}.8`), true);
+  assert.equal(manager.awaitsConfirmation(manager.keysOf(true), `${own}.9`), false);
+  assert.ok(persists > 0, 'the end of the start must be stored');
+  persists = 0;
+  await manager.settleKeylessDevices(listed);
+  assert.equal(persists, 0, 'a settled device must not be stored again and again');
+}
+
+{
   // Device provisioning publishes a healthy reserve instead of the protocol
   // minimum, and replenishment must never reuse a still-retained one-time key.
   const manager = managerFor();

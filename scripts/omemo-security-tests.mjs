@@ -247,6 +247,34 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
 }
 
 {
+  // An own device that never had keys does not stop a message, and one whose
+  // accepted keys are gone does.
+  const manager = managerFor();
+  manager.state.deviceId = 1;
+  manager.state.axolotl = { identities: {}, trustDecisions: {}, sessions: {} };
+  manager.fetchDeviceIds = async (jid) => (jid === 'alice@example.test' ? [1, 2] : [3]);
+  manager.fetchAxolotlDeviceIds = async (jid) => (jid === 'alice@example.test' ? [4] : []);
+  manager.fetchAxolotlBundle = async (jid, id) => ({ jid, id, axolotl: true, identityKey: 'unused' });
+  const missing = () => Object.assign(new Error('item-not-found'), { keyless: true });
+  manager.fetchBundle = async (jid, id) => {
+    if (jid === 'alice@example.test') throw missing();
+    return { jid, id, identityKey: 'unused' };
+  };
+  manager.identityState = () => ({ trustState: 'verified' });
+  const selected = async () => (await manager.devicesForChat('bob@example.test', {
+    refresh: true, establishSessions: false,
+  })).bundles.map(({ jid, id, axolotl = false }) => [jid, id, axolotl]);
+  const expected = [['bob@example.test', 3, false], ['alice@example.test', 4, true]];
+  assert.deepEqual(await selected(), expected);
+  // Device 2 is no longer one from the start.
+  assert.equal(manager.awaitsConfirmation(manager.state, 'alice@example.test.2'), true);
+  assert.equal(manager.awaitsConfirmation(manager.state.axolotl, 'alice@example.test.4'), false);
+  assert.deepEqual(await selected(), expected);
+  manager.state.trustDecisions['alice@example.test.2'] = { identity: 'old', state: 'tofu', accepted: true };
+  await assert.rejects(selected(), /alice@example\.test#2/);
+}
+
+{
   // Two newly-created resources can both read an empty device list before
   // either publishes. Every convergence round must bypass cache, merge the
   // latest server value, publish, and confirm so last-writer-wins does not
@@ -699,6 +727,25 @@ async function persistedStateFixture({ recoveryTransfer } = {}) {
   persists = 0;
   await manager.settleKeylessDevices(listed);
   assert.equal(persists, 0, 'a settled device must not be stored again and again');
+
+  // The same in the current version, where missing keys are an error. No
+  // answer says nothing about the keys.
+  const answers = {
+    11: () => { throw new Error('item-not-found'); },
+    // An answer without items.
+    12: () => ({ getElementsByTagNameNS: () => [{ children: [] }] }),
+    13: () => { throw new Error('XMPP 请求超时'); },
+  };
+  const ids = Object.keys(answers).map(Number);
+  manager.xmpp = { getPep: async (_, __, id) => answers[id]() };
+  manager.state.knownDevices = {};
+  manager.noteDevices(own, ids);
+  const current = await manager.inspectListed(ids.map((id) => ({ jid: own, id, axolotl: false })));
+  assert.deepEqual(current.map(({ id, trusted }) => [id, trusted]), ids.map((id) => [id, false]));
+  assert.deepEqual(
+    ids.map((id) => manager.awaitsConfirmation(manager.keysOf(false), `${own}.${id}`)),
+    [true, true, false],
+  );
 }
 
 {

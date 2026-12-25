@@ -2210,11 +2210,19 @@ export class OmemoManager {
 
   async fetchBundle(jid, deviceId) {
     deviceId = parseUint32(String(deviceId), 'OMEMO 设备 ID', { positive: true, maximum: MAX_KEY_ID });
-    const iq = await this.xmpp.getPep(jid, NS.OMEMO2_BUNDLES, String(deviceId));
-    const items = descendant(iq, 'items', NS.PUBSUB);
-    const item = [...(items?.children || [])]
-      .find((node) => node.localName === 'item' && node.namespaceURI === NS.PUBSUB && node.getAttribute('id') === String(deviceId));
-    return parseBundleElement(child(item, 'bundle', NS.OMEMO2), jid, deviceId);
+    let answered = false;
+    try {
+      const iq = await this.xmpp.getPep(jid, NS.OMEMO2_BUNDLES, String(deviceId));
+      answered = true;
+      const items = descendant(iq, 'items', NS.PUBSUB);
+      const item = [...(items?.children || [])]
+        .find((node) => node.localName === 'item' && node.namespaceURI === NS.PUBSUB && node.getAttribute('id') === String(deviceId));
+      return parseBundleElement(child(item, 'bundle', NS.OMEMO2), jid, deviceId);
+    } catch (error) {
+      // The device has no usable keys, which no answer at all does not tell.
+      if (answered || UNAVAILABLE_NODE.has(error?.message)) error.keyless = true;
+      throw error;
+    }
   }
 
   // Old devices are rarely removed from the list of the older version, and
@@ -2367,6 +2375,11 @@ export class OmemoManager {
       && decision?.accepted !== true
       && decision?.state !== 'distrusted'
       && !this.hasVerifiedDevice(this.account);
+  }
+
+  hasAcceptedKey({ jid, id, axolotl = false }) {
+    const decision = this.keysOf(axolotl).trustDecisions[new OMEMOAddress(jid, id).toString()];
+    return decision?.accepted === true || decision?.state === 'verified';
   }
 
   // Being there from the start counts for one key only. The same device id
@@ -2679,10 +2692,14 @@ export class OmemoManager {
     const bundles = [];
     const failures = [];
     const excluded = [];
-    await this.settleKeylessDevices(descriptors.filter((_, index) => fetched[index].bundle === null));
+    await this.settleKeylessDevices(descriptors.filter((_, index) => (
+      fetched[index].bundle === null || fetched[index].error?.keyless)));
     for (const [index, descriptor] of descriptors.entries()) {
       try {
         const { bundle, error } = fetched[index];
+        // An own device without keys cannot read anything. If it had some that
+        // were accepted, somebody must look into it.
+        if (error?.keyless && descriptor.jid === this.account && !this.hasAcceptedKey(descriptor)) continue;
         if (error) throw error;
         if (!bundle) continue;
         const identity = await this.acceptFirstUse(bundle);
@@ -3056,6 +3073,7 @@ export class OmemoManager {
           ...joined(),
         };
       } catch (error) {
+        if (error.keyless) keyless.push(device);
         return { id, axolotl, fingerprint: null, trusted: false, error: error.message, ...joined() };
       }
     }));

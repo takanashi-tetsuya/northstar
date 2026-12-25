@@ -773,6 +773,7 @@ impl<H: SessionHost> ProtocolSession<H> {
             account,
             registered_key: self.registered_key.take(),
             full_jid: self.full_jid.take(),
+            seen: self.has_been_available(),
             available: self.available.take(),
             active_privacy_list,
             directed_presence,
@@ -794,6 +795,18 @@ impl<H: SessionHost> ProtocolSession<H> {
 }
 
 impl<H: SessionHost> ProtocolSession<H> {
+    /// Also after `unavailable`, which may not have reached everybody.
+    fn has_been_available(&self) -> bool {
+        self.presence
+            .availability_generation
+            .load(Ordering::Acquire)
+            > 0
+            || self
+                .available
+                .as_ref()
+                .is_some_and(|available| available.load(Ordering::Acquire))
+    }
+
     /// Panic/cancellation fallback. This deliberately performs only
     /// process-local, exact-identity quiescing: no database access, network
     /// call or detached task is legal from Drop.

@@ -109,6 +109,9 @@ fn kind_of(stanza: &str) -> PrivacyStanzaKind {
     }
 }
 
+/// How many streams that end at the same moment as another one of the account learn of it.
+const MAX_UNSETTLED: usize = 32;
+
 impl SuspendedStreams {
     async fn append(&self, stanza: ResourceStanza<'_>) -> Result<ResourceQueue> {
         northstar_workflows::sm::append_resource_sm_stanza(
@@ -236,7 +239,14 @@ impl AwayStreams for SuspendedStreams {
             Ok(streams)
         };
         let streams = if query.unsettled {
-            read().await
+            read().await.map(|mut streams| {
+                let mut unsettled = 0;
+                streams.retain(|stream| {
+                    unsettled += usize::from(!stream.suspended);
+                    stream.suspended || unsettled <= MAX_UNSETTLED
+                });
+                streams
+            })
         } else {
             let connected = |stream: &AwayStream| self.connection_of(stream).is_some();
             settled_streams(&self.vain_waits, read, connected).await

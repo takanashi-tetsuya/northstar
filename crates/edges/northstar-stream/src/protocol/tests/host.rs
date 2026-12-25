@@ -1205,7 +1205,10 @@ impl crate::session_cleanup::SessionCleanup for TestCleanup {
         self.events.lock().unwrap().push("quiesce");
         plan
     }
-    async fn finish(&self, _: Self::Quiesced) -> crate::session_cleanup::CleanupReport {
+    async fn finish(&self, plan: Self::Quiesced) -> crate::session_cleanup::CleanupReport {
+        if plan.seen {
+            self.events.lock().unwrap().push("others may see it");
+        }
         self.events.lock().unwrap().push("finish");
         crate::session_cleanup::CleanupReport::default()
     }

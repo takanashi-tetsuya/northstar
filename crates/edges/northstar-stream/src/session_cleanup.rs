@@ -40,6 +40,8 @@ pub struct SessionCleanupPlan {
     pub registered_key: Option<String>,
     pub full_jid: Option<String>,
     pub available: Option<Arc<AtomicBool>>,
+    /// The client has sent presence, so somebody may see the resource as online.
+    pub seen: bool,
     pub active_privacy_list: Option<String>,
     pub directed_presence: Vec<String>,
     pub joined_rooms: Arc<DashMap<String, northstar_session_core::JoinedMucMembership>>,

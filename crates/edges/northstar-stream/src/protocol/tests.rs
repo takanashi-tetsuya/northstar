@@ -1427,6 +1427,32 @@ async fn bind2_defers_the_same_busy_replay_until_transport_publication() {
     session.finalize().await;
 }
 
+/// Nobody is told about the end of a client that never sent presence. When it has sent
+/// `unavailable`, not everybody may have got it.
+#[tokio::test]
+async fn cleanup_knows_whether_the_resource_was_available() {
+    for (transitions, seen) in [(0, false), (1, true), (2, true)] {
+        let host = TestHost::with_auth_profile(false, false);
+        let mut session = host.session();
+        let available = Arc::new(AtomicBool::new(transitions == 1));
+        session.available = Some(available);
+        session
+            .presence
+            .availability_generation
+            .store(transitions, Ordering::Release);
+        session.finalize().await;
+        let events = host.events.lock().unwrap();
+        assert_eq!(events.contains(&"others may see it"), seen, "{transitions}");
+        assert!(events.contains(&"finish"));
+    }
+    // A resumed stream goes on with the presence of the connection before it.
+    let host = TestHost::with_auth_profile(false, false);
+    let mut session = host.session();
+    session.available = Some(Arc::new(AtomicBool::new(true)));
+    session.finalize().await;
+    assert!(host.events.lock().unwrap().contains(&"others may see it"));
+}
+
 #[tokio::test]
 async fn bind2_without_mam_skips_archive_metadata_and_catchup() {
     let host = TestHost::with_auth_profile(false, false);

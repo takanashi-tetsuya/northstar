@@ -699,18 +699,16 @@ pub(crate) async fn admit_local_muc_invite_inner(
             .execute(&mut *transaction)
             .await?;
     }
-    let (current_messages, current_bytes): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*)::BIGINT, COALESCE(SUM(octet_length(stanza)),0)::BIGINT FROM offline_messages WHERE recipient_id=$1",
-    )
-    .bind(recipient_id)
-    .fetch_one(&mut *transaction)
-    .await?;
-    let stanza_bytes = i64::try_from(stanza.len()).unwrap_or(i64::MAX);
-    if current_messages >= policy.max_messages
-        || current_bytes
-            .checked_add(stanza_bytes)
-            .is_none_or(|projected| projected > policy.max_bytes)
-    {
+    let has_room: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_offline_queue_admits($1,$2,$3,$4,$5)")
+            .bind(recipient_id)
+            .bind(sender_jid)
+            .bind(i64::try_from(stanza.len()).unwrap_or(i64::MAX))
+            .bind(policy.max_messages)
+            .bind(policy.max_bytes)
+            .fetch_one(&mut *transaction)
+            .await?;
+    if has_room != Some(true) {
         transaction.rollback().await?;
         return Ok(durable_invitation(DurableMucInviteOutcome::QuotaExceeded));
     }

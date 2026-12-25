@@ -2616,6 +2616,24 @@ writes the journal, and nobody else can execute it. Grants do not change.
 `northstar_pubsub_outbox_claim` (`0225`), which could lease one delivery to two workers of a
 cluster. Its signature, settings and grants do not change.
 
+[Migration `0266`](../migrations/0266_stranger_shares.sql) keeps strangers from using up what others
+need:
+
+- The new runtime capability `northstar_offline_queue_admits` answers whether the offline queue of
+  an account has room for a message. It applies the limits of the caller to all messages, and a
+  quarter of them to those from senders of other servers with whom the account shares no presence,
+  and another quarter to those from the rooms of this server; the private function
+  `northstar_offline_queue_share` tells them apart. It changes nothing. The caller holds the
+  advisory lock of the queue and stores the message in the same transaction.
+- `northstar_pubsub_outbox_enqueue` (`0225`) takes one more argument, the address that caused the
+  delivery when it was not the publisher; the old signature is dropped. The private function
+  `northstar_pubsub_outbox_subscriber` turns it into the share of that account, or of its server
+  when this one does not host it.
+- `northstar_mix_invitation_issue` (`0245`) refuses a participant without a role who has 50 open
+  invitations in the channel, or when such participants have 750 together.
+  `northstar_mix_invitation_consume` (`0211`) refuses an invitation whose inviter is banned from
+  the channel.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

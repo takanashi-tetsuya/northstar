@@ -66,8 +66,12 @@ minutes by default), so that a client that resumes its stream still gets it, and
 is then dropped without a dead letter; the time starts no earlier than the start
 of the delivering process. Later notifications for the same recipient wait
 behind it and do not wait again. A session that exists but does not take the
-notification (a full queue, a presence state the subscriber did not choose) and
-every remote domain keep all attempts.
+notification (a full queue, a presence state the subscriber did not choose)
+keeps all attempts. A notification for another server is handed to the
+federation outbox. When that has no room for the domain five times in about half
+a minute, or when this server does not federate with the domain, the
+notification is dropped: a server that is gone fills its own queue and not the
+share of the publisher.
 Expired rows and rows reaching the attempt limit move to dead-letter metadata.
 Payload-binding failures are terminal immediately.
 
@@ -100,6 +104,9 @@ Within these limits nobody can take the place of the others:
   the publish itself does not count, so one publish to the 10,000 subscribers of
   a full node passes; with it a publisher holds at most 390 rows and 32 MiB in a
   shard.
+- What a subscriber causes counts for the subscriber and not for the publisher:
+  the last item of the node and the notices about a subscription. A subscriber
+  of another server uses one share with everybody else of that server.
 - All nodes of the PubSub service together hold at most half: 5,000 rows and
   32 MiB of a shard, and 390 of the 781 rows of a target domain. The other half
   is always left to PEP.

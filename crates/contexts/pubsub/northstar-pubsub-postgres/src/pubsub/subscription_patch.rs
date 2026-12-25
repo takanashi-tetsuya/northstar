@@ -10,6 +10,18 @@ use northstar_pubsub_core::{
 };
 use northstar_xep_0060::subscription_show_values_allowed;
 
+/// A subscriber changes its own subscription, so what follows from it uses the
+/// share of the subscriber and not that of the node's creator.
+fn paid_by(
+    outbox: Vec<super::super::PubSubOutboxInsert>,
+    subscriber: &str,
+) -> Vec<super::super::PubSubOutboxInsert> {
+    outbox
+        .into_iter()
+        .map(|delivery| delivery.paid_by(subscriber))
+        .collect()
+}
+
 async fn lock_subscription_node(
     transaction: &mut Transaction<'_, Postgres>,
     node_id: Uuid,
@@ -518,6 +530,7 @@ async fn subscribe_locked(
             time.new_uuid(),
             event_time,
         )?;
+        let outbox = paid_by(outbox, &subscription.jid);
         enqueue_locked_mutation_outbox(&mut transaction, &outbox, event_time).await?;
     }
     transaction.commit().await?;
@@ -589,6 +602,7 @@ pub async fn unsubscribe_current_with_renderer(
         time.new_uuid(),
         event_time,
     )?;
+    let outbox = paid_by(outbox, &subscription.jid);
     enqueue_locked_mutation_outbox(&mut transaction, &outbox, event_time).await?;
     transaction.commit().await?;
     Ok(PubSubUnsubscribeOutcome::Unsubscribed {

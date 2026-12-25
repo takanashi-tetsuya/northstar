@@ -523,6 +523,29 @@ async fn mix_invitations_bind_their_invitee_and_are_spent_once() {
         Some("stored")
     );
     assert_eq!(consume(tx, channel, &owner, banned, 2).await, Some(false));
+
+    // So does a ban of the inviter with everybody whom they invited.
+    for (inviter, token, expected) in [
+        ("friend@remote.test", 8, true),
+        ("mallory@banned.invalid", 9, false),
+    ] {
+        sqlx::query(
+            "INSERT INTO mix_invitations(id,channel_id,inviter_jid,invitee_jid,token_hash,expires_at)
+             VALUES($1,$2,$3,'late@remote.test',$4,clock_timestamp()+interval '1 hour')",
+        )
+        .bind(Uuid::new_v4())
+        .bind(channel)
+        .bind(inviter)
+        .bind(vec![token; 32])
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(
+            consume(tx, channel, inviter, "late@remote.test", token).await,
+            Some(expected),
+            "{inviter}"
+        );
+    }
     transaction.rollback().await.unwrap();
 }
 
@@ -922,6 +945,77 @@ async fn mix_access_lists_and_open_invitations_have_a_limit() {
         issue(tx, other, &owner, "guest@remote.test", 6).await,
         Some(true)
     );
+    transaction.rollback().await.unwrap();
+    pool.close().await;
+}
+
+/// Participants without a role share a part of the open invitations, and each
+/// of them has a smaller one, so the owner can always invite somebody.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn mix_participants_leave_invitations_to_the_owner() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::mix_hosted_elsewhere(&pool).await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let (_, owner) = account(tx, "mix-share-owner", false, false).await;
+    let channel = new_channel(tx, &owner).await;
+    sqlx::query("UPDATE mix_channels SET allow_participant_invites=TRUE WHERE id=$1")
+        .bind(channel)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let [one, two] = ["one@remote.test", "two@remote.test"];
+    for jid in [one, two] {
+        sqlx::query(
+            "WITH identity AS (
+                 INSERT INTO mix_participant_identities(channel_id,jid,participant_id)
+                 VALUES($1,$2,$3) RETURNING channel_id,jid,participant_id)
+             INSERT INTO mix_participants(channel_id,jid,participant_id)
+             SELECT channel_id,jid,participant_id FROM identity",
+        )
+        .bind(channel)
+        .bind(jid)
+        .bind(Uuid::new_v4())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    async fn invited_by(tx: &mut PgConnection, channel: Uuid, inviter: &str, count: i32) {
+        sqlx::query(
+            "INSERT INTO mix_invitations(id,channel_id,inviter_jid,invitee_jid,token_hash,expires_at)
+             SELECT gen_random_uuid(),$1,$2,'guest'||n||'@remote.test',
+                    sha256(convert_to($2||n,'UTF8')),clock_timestamp()+interval '1 hour'
+               FROM generate_series(1,$3) n",
+        )
+        .bind(channel)
+        .bind(inviter)
+        .bind(count)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    invited_by(tx, channel, one, 49).await;
+    for (inviter, token, expected) in [(one, 1, true), (one, 2, false), (two, 3, true)] {
+        assert_eq!(
+            issue(tx, channel, inviter, "guest@remote.test", token).await,
+            Some(expected),
+            "{inviter} {token}"
+        );
+    }
+    // 51 so far; the others left the channel, their invitations are open.
+    for index in 0..14 {
+        invited_by(tx, channel, &format!("gone{index}@remote.test"), 49).await;
+    }
+    invited_by(tx, channel, &owner, 200).await;
+    invited_by(tx, channel, "gone@remote.test", 12).await;
+    for (inviter, token, expected) in [(two, 4, true), (two, 5, false), (&*owner, 6, true)] {
+        assert_eq!(
+            issue(tx, channel, inviter, "guest@remote.test", token).await,
+            Some(expected),
+            "{inviter} {token}"
+        );
+    }
     transaction.rollback().await.unwrap();
     pool.close().await;
 }

@@ -275,3 +275,106 @@ async fn offline_retention_never_deletes_rows_from_the_last_day() {
     }
     transaction.rollback().await.unwrap();
 }
+
+/// Strangers of other servers have a quarter of the offline queue. Contacts,
+/// the accounts of this server and the server itself have all of it.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn offline_queue_keeps_room_for_contacts() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    let mut transaction = pool.begin().await.unwrap();
+    let tx = &mut *transaction;
+    let owner = account(tx, "offline-share-owner").await;
+    let hosted: String = sqlx::query_scalar("SELECT northstar_hosted_domain()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    for (contact, subscription) in [
+        ("friend@remote.test", "both"),
+        ("follower@remote.test", "from"),
+        ("listed@remote.test", "none"),
+    ] {
+        sqlx::query("INSERT INTO roster_items(owner_id,contact_jid,subscription) VALUES($1,$2,$3)")
+            .bind(owner)
+            .bind(contact)
+            .bind(subscription)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+    }
+    async fn admits(tx: &mut PgConnection, owner: Uuid, sender: &str, bytes: i64) -> Option<bool> {
+        sqlx::query_scalar("SELECT northstar_offline_queue_admits($1,$2,$3,16,4000)")
+            .bind(owner)
+            .bind(sender)
+            .bind(bytes)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap()
+    }
+    async fn queue(tx: &mut PgConnection, owner: Uuid, sender: &str, bytes: usize) {
+        let stored: bool = sqlx::query_scalar(
+            "SELECT northstar_offline_message_store($1,$2,$3,$4,NULL,FALSE,FALSE)",
+        )
+        .bind(Uuid::new_v4())
+        .bind(owner)
+        .bind(sender)
+        .bind("x".repeat(bytes))
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert!(stored);
+    }
+    let known = [
+        "friend@remote.test/phone".to_owned(),
+        "follower@remote.test".to_owned(),
+        format!("colleague@{hosted}/desk"),
+        hosted.clone(),
+    ];
+    let strangers = [
+        "mallory@remote.test/x",
+        "listed@remote.test",
+        "news.remote.test",
+    ];
+
+    // The first message of a stranger may be larger than the part.
+    assert_eq!(admits(tx, owner, strangers[0], 2_000).await, Some(true));
+    assert_eq!(admits(tx, owner, strangers[0], 4_001).await, Some(false));
+    queue(tx, owner, strangers[0], 10).await;
+    assert_eq!(admits(tx, owner, strangers[1], 2_000).await, Some(false));
+    assert_eq!(admits(tx, owner, strangers[1], 990).await, Some(true));
+    // Rooms of this server have a part of their own.
+    let room = format!("lounge@conference.{hosted}");
+    assert_eq!(admits(tx, owner, &room, 2_000).await, Some(true));
+    // What others have queued does not count against strangers.
+    for sender in &known {
+        queue(tx, owner, sender, 10).await;
+    }
+    for sender in strangers {
+        assert_eq!(admits(tx, owner, sender, 10).await, Some(true), "{sender}");
+        queue(tx, owner, sender, 10).await;
+    }
+    for sender in strangers {
+        assert_eq!(admits(tx, owner, sender, 10).await, Some(false), "{sender}");
+    }
+    for _ in 0..4 {
+        assert_eq!(admits(tx, owner, &room, 10).await, Some(true));
+        queue(tx, owner, &room, 10).await;
+    }
+    assert_eq!(admits(tx, owner, &room, 10).await, Some(false));
+    for sender in &known {
+        assert_eq!(
+            admits(tx, owner, sender, 2_000).await,
+            Some(true),
+            "{sender}"
+        );
+    }
+    for _ in 0..4 {
+        queue(tx, owner, &known[0], 10).await;
+    }
+    for sender in &known {
+        assert_eq!(admits(tx, owner, sender, 10).await, Some(false), "{sender}");
+    }
+    assert_eq!(admits(tx, owner, "", 10).await, None);
+    transaction.rollback().await.unwrap();
+}

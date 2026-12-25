@@ -1,6 +1,7 @@
 //! Policy-checked delivery of durable PubSub notifications.
 
 use anyhow::Result;
+use northstar_federation_core::{FederationAdmissionOutcome, FederationAdmissionRejection};
 use northstar_session_core::SessionShowState;
 use northstar_stream::local_routes::{
     notification_admission::{
@@ -26,6 +27,43 @@ impl std::fmt::Display for RecipientWithoutSession {
 
 impl std::error::Error for RecipientWithoutSession {}
 
+/// A notification for another server that did not get into the queue to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecipientServerRefused {
+    /// This server does not federate with the domain, or its queue will never
+    /// take the stanza.
+    Always,
+    /// The queue is full, for example because the other server is gone.
+    QueueFull,
+}
+
+impl std::fmt::Display for RecipientServerRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Always => "the notification cannot be sent to the recipient's server",
+            Self::QueueFull => "the queue to the recipient's server is full",
+        })
+    }
+}
+
+impl std::error::Error for RecipientServerRefused {}
+
+/// The result of handing a notification to the queue of another server.
+pub(super) fn federated_handoff(outcome: FederationAdmissionOutcome) -> Result<()> {
+    match outcome {
+        FederationAdmissionOutcome::Admitted => Ok(()),
+        FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::Invalid) => {
+            Err(RecipientServerRefused::Always.into())
+        }
+        FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::QuotaExceeded) => {
+            Err(RecipientServerRefused::QueueFull.into())
+        }
+        FederationAdmissionOutcome::Rejected(FederationAdmissionRejection::Unavailable) => {
+            anyhow::bail!("the durable outbox for other servers is not available")
+        }
+    }
+}
+
 /// Recipient policy, cluster routes and federation shared by PubSub and PEP delivery.
 pub trait PubSubNotificationPorts: NotificationAdmission {
     fn remote_nodes(&self, recipient: &str) -> impl Future<Output = Result<Vec<String>>> + Send;
@@ -47,7 +85,7 @@ pub trait PubSubNotificationPorts: NotificationAdmission {
         domain: &str,
         message: String,
         sender: Option<String>,
-    ) -> impl Future<Output = bool> + Send;
+    ) -> impl Future<Output = FederationAdmissionOutcome> + Send;
 }
 
 pub struct PubSubNotificationDelivery<P> {
@@ -219,17 +257,13 @@ impl<P: PubSubNotificationPorts> PubSubNotificationDelivery<P> {
                 ));
             }
         } else if self.ports.federation_domain_allowed(target_domain) {
-            if !self
-                .ports
-                .send_federated(target_domain, message, Some(service.to_owned()))
-                .await
-            {
-                anyhow::bail!(
-                    "federated PubSub notification was not admitted to the durable outbox"
-                );
-            }
+            federated_handoff(
+                self.ports
+                    .send_federated(target_domain, message, Some(service.to_owned()))
+                    .await,
+            )?;
         } else {
-            anyhow::bail!("federated PubSub notification is denied by domain policy");
+            return Err(RecipientServerRefused::Always.into());
         }
         Ok(())
     }

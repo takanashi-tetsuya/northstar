@@ -170,9 +170,19 @@ pub struct PubSubOutboxInsert {
     pub expires_at: DateTime<Utc>,
     pub pep_subject: Option<PepOutboxSubject>,
     pub legacy_unverifiable: bool,
+    /// The address that caused the delivery when it was not the publisher. Its
+    /// share of the outbox is used, not that of the publisher.
+    pub payer: Option<String>,
 }
 
 impl PubSubOutboxInsert {
+    /// Uses the share of `subscriber`: the publisher did nothing for this
+    /// delivery, and a subscriber could cause any number of them.
+    pub fn paid_by(mut self, subscriber: &str) -> Self {
+        self.payer = Some(subscriber.to_owned());
+        self
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         event_id: Uuid,
@@ -370,6 +380,7 @@ impl PubSubOutboxInsert {
             expires_at: now + northstar_time::Duration::seconds(PUBSUB_OUTBOX_DEFAULT_TTL_SECONDS),
             pep_subject,
             legacy_unverifiable: false,
+            payer: None,
         })
     }
 }

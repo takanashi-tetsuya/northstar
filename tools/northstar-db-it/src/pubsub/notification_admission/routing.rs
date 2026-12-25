@@ -49,7 +49,12 @@ impl PubSubNotificationPorts for Ports {
         false
     }
 
-    async fn send_federated(&self, _: &str, _: String, _: Option<String>) -> bool {
+    async fn send_federated(
+        &self,
+        _: &str,
+        _: String,
+        _: Option<String>,
+    ) -> northstar_federation_core::FederationAdmissionOutcome {
         unreachable!("this fixture delivers to the local domain")
     }
 }

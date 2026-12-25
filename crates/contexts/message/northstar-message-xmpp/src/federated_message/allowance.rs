@@ -26,7 +26,8 @@ const WINDOW: Duration = Duration::from_secs(60 * 60);
 
 /// What a message weighs. Receipts, chat states and errors are sent by
 /// programs, several for each message that somebody writes, so ten of them
-/// weigh as much as one message.
+/// weigh as much as one message. One that asks to be stored weighs as much as
+/// what else is stored.
 const MESSAGE_WEIGHT: u64 = 10;
 const SIGNAL_WEIGHT: u64 = 1;
 
@@ -45,6 +46,12 @@ const STRANGERS: Limit = Limit {
     messages: 200,
     bytes: 8 * MIB,
 };
+/// The part of it for those of one domain, so that one hostile server leaves
+/// room for the first message of somebody else.
+const STRANGERS_FROM_ONE_DOMAIN: Limit = Limit {
+    messages: 150,
+    bytes: 6 * MIB,
+};
 /// The same senders of one domain to all recipients together. Their size is
 /// limited for each recipient already.
 const STRANGERS_OF_DOMAIN: Limit = Limit {
@@ -57,30 +64,41 @@ const CONTACT: Limit = Limit {
     messages: 3_600,
     bytes: 64 * MIB,
 };
-/// PubSub notifications of all services together that the recipient does not
-/// know. This server does not learn what its users subscribe to elsewhere.
+/// PubSub notifications of the services of one domain that the recipient does
+/// not know. This server does not learn what its users subscribe to elsewhere.
 const SERVICES: Limit = Limit {
     messages: 3_600,
     bytes: 16 * MIB,
 };
-/// Group chat for a client on another node of the cluster, from all rooms
-/// together. Only that node knows which rooms the client has joined.
+/// The same of all domains together. They are stored, so this is not much more
+/// than what one domain may send.
+const ALL_SERVICES: Limit = Limit {
+    messages: 7_200,
+    bytes: 32 * MIB,
+};
+/// Group chat for a client on another node of the cluster, from the rooms of
+/// one domain. Only that node knows which rooms the client has joined.
 const DISTANT_ROOMS: Limit = Limit {
     messages: 36_000,
     bytes: 64 * MIB,
 };
-
-/// Pages of the archives of other servers that a client reads. They are not
+/// Pages of the archives of one domain that a client reads. They are not
 /// stored here, and somebody who comes back to a busy room reads thousands of
 /// messages at once.
 const ARCHIVES: Limit = Limit {
     messages: 36_000,
     bytes: 64 * MIB,
 };
+/// Rooms and archives of all domains together. The ones of a room that the
+/// client has joined and of a contact do not count here.
+const ALL_UNSTORED: Limit = Limit {
+    messages: 144_000,
+    bytes: 256 * MIB,
+};
 
 /// Counters of one table. Contacts, accounts and domains have a table each:
 /// other servers can invent names for the last one only, and those must not
-/// push out the counters of contacts.
+/// push out the counters of contacts and accounts.
 const MAX_COUNTERS: usize = 65_536;
 
 /// At most one log line in this time says how many messages were refused.
@@ -94,9 +112,18 @@ enum Sender<'a> {
     Stranger {
         domain: &'a str,
     },
-    Service,
-    DistantRoom,
-    Archive,
+    Service {
+        domain: &'a str,
+    },
+    DistantRoom {
+        domain: &'a str,
+    },
+    /// The archive of an address. `known` is one that a client of the
+    /// recipient has joined or that the recipient shares presence with.
+    Archive {
+        domain: &'a str,
+        known: bool,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -107,7 +134,8 @@ struct Cost {
 
 impl Cost {
     fn of(root: Node<'_, '_>, bytes: usize) -> Self {
-        let signal = root.attribute("type") == Some("error") || is_signal_only_message(root);
+        let signal = root.attribute("type") == Some("error")
+            || is_signal_only_message(root) && !asks_to_be_stored(root);
         Self {
             weight: if signal {
                 SIGNAL_WEIGHT
@@ -193,6 +221,12 @@ impl FederatedMessageAllowance {
             key: self.hasher.hash_one((recipient, kind)),
             limit,
         };
+        // What one server may take of it.
+        let part = |kind: &str, domain: &str, limit| Charge {
+            table: Table::Domains,
+            key: self.hasher.hash_one((recipient, kind, domain)),
+            limit,
+        };
         match sender {
             Sender::Contact(address) => vec![Charge {
                 table: Table::Contacts,
@@ -201,15 +235,28 @@ impl FederatedMessageAllowance {
             }],
             Sender::Stranger { domain } => vec![
                 account("strangers", STRANGERS),
+                part("strangers", domain, STRANGERS_FROM_ONE_DOMAIN),
                 Charge {
                     table: Table::Domains,
                     key: self.hasher.hash_one(domain),
                     limit: STRANGERS_OF_DOMAIN,
                 },
             ],
-            Sender::Service => vec![account("services", SERVICES)],
-            Sender::DistantRoom => vec![account("rooms", DISTANT_ROOMS)],
-            Sender::Archive => vec![account("archives", ARCHIVES)],
+            Sender::Service { domain } => vec![
+                account("services", ALL_SERVICES),
+                part("services", domain, SERVICES),
+            ],
+            Sender::DistantRoom { domain } => vec![
+                account("rooms", ALL_UNSTORED),
+                part("rooms", domain, DISTANT_ROOMS),
+            ],
+            Sender::Archive { domain, known } => {
+                let mut charges = vec![part("archives", domain, ARCHIVES)];
+                if !known {
+                    charges.push(account("archives", ALL_UNSTORED));
+                }
+                charges
+            }
         }
     }
 
@@ -330,9 +377,6 @@ async fn identify<'a, H: FederatedMessageHost>(
     to: &str,
     recipient: Uuid,
 ) -> Result<Option<Sender<'a>>> {
-    if is_archive_result(root) {
-        return Ok(Some(Sender::Archive));
-    }
     let sessions = state.session_entries_for(to);
     // Joining a room is directed presence to an address in it, and a client
     // can show its presence to somebody else in the same way.
@@ -342,23 +386,33 @@ async fn identify<'a, H: FederatedMessageHost>(
             .iter()
             .any(|target| bare_jid(target.key()) == address)
     });
+    if is_archive_result(root) {
+        let known = shown_presence || state.shares_presence(recipient, address).await?;
+        return Ok(Some(Sender::Archive { domain, known }));
+    }
     if root.attribute("type") == Some("groupchat") {
         if shown_presence {
             return Ok(None);
         }
         if sessions.is_empty() {
-            return Ok(Some(Sender::DistantRoom));
+            return Ok(Some(Sender::DistantRoom { domain }));
         }
     }
     Ok(Some(
         if shown_presence || state.shares_presence(recipient, address).await? {
             Sender::Contact(address)
         } else if is_pubsub_notification(root) {
-            Sender::Service
+            Sender::Service { domain }
         } else {
             Sender::Stranger { domain }
         },
     ))
+}
+
+/// A signal with this hint waits for a recipient who is offline.
+fn asks_to_be_stored(root: Node<'_, '_>) -> bool {
+    root.children()
+        .any(|node| node.has_tag_name(("urn:xmpp:hints", "store")))
 }
 
 /// An XEP-0060 event and what a service adds to it, with nothing in it that a

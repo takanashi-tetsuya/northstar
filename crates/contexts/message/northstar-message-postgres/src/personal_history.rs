@@ -177,19 +177,16 @@ pub async fn insert_c2s_delivery_in_transaction(
             .execute(&mut **transaction)
             .await?;
     }
-    let (current_messages, current_bytes): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*)::BIGINT,COALESCE(SUM(octet_length(stanza)),0)::BIGINT
-           FROM offline_messages WHERE recipient_id=$1",
+    let has_room = crate::offline::offline_queue_admits(
+        transaction,
+        delivery.recipient_id,
+        sender_jid,
+        delivery.stanza,
+        delivery.policy.max_messages,
+        delivery.policy.max_bytes,
     )
-    .bind(delivery.recipient_id)
-    .fetch_one(&mut **transaction)
     .await?;
-    let stanza_bytes = i64::try_from(delivery.stanza.len()).unwrap_or(i64::MAX);
-    if current_messages >= delivery.policy.max_messages
-        || current_bytes
-            .checked_add(stanza_bytes)
-            .is_none_or(|bytes| bytes > delivery.policy.max_bytes)
-    {
+    if !has_room {
         return Err(C2sDeliveryCapacityExceeded.into());
     }
     sqlx::query("SELECT northstar_offline_message_store($1,$2,$3,$4,$5,$6,$7)")

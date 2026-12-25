@@ -11,9 +11,9 @@ use northstar_xmpp_types::jid::CanonicalJid;
 use std::sync::{atomic::Ordering, Arc};
 
 use crate::notification_delivery::{
-    bare_recipient_eligible, fan_out_to_remote_nodes, notification_recipient,
+    bare_recipient_eligible, fan_out_to_remote_nodes, federated_handoff, notification_recipient,
     notification_requires_retry, undelivered, with_current_notification_route,
-    PubSubNotificationPorts,
+    PubSubNotificationPorts, RecipientServerRefused,
 };
 use northstar_stream::local_routes::notification_admission::NotificationSource;
 use uuid::Uuid;
@@ -206,11 +206,9 @@ impl<R, P: PepLastItemsPorts> PepLastItemsContext<R, P> {
                 }
             }
         } else if self.federation_domain_allowed(domain) {
-            if !self.ports.send_federated(domain, message, None).await {
-                anyhow::bail!("federated PEP notification was not admitted to the durable outbox");
-            }
+            federated_handoff(self.ports.send_federated(domain, message, None).await)?;
         } else {
-            anyhow::bail!("federated PEP notification is denied by domain policy");
+            return Err(RecipientServerRefused::Always.into());
         }
         Ok(())
     }

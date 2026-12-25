@@ -293,7 +293,8 @@ pub fn prepare_pep_last_item_outbox(
         &snapshot.node,
         &snapshot.local_domain,
         context.at,
-    )?])
+    )?
+    .paid_by(&snapshot.subscriber_jid)])
 }
 
 fn pep_last_item_message(

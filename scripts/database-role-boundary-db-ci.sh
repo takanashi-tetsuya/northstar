@@ -4648,7 +4648,11 @@ SELECT NOT public.northstar_offline_message_reserve_live(
    AND public.northstar_offline_messages_expire_before(
              pg_catalog.clock_timestamp()-INTERVAL '36500 days',1)=0
    AND NOT public.northstar_offline_message_retract(
-             '00000000-0000-4000-8000-000000000197','00000000-0000-4000-8000-0000000001a7');
+             '00000000-0000-4000-8000-000000000197','00000000-0000-4000-8000-0000000001a7')
+   AND public.northstar_offline_queue_admits(
+             '00000000-0000-4000-8000-000000000197','peer@remote.example',10,1,10)
+   AND NOT public.northstar_offline_queue_admits(
+             '00000000-0000-4000-8000-000000000197','peer@remote.example',11,1,10);
 ROLLBACK;
 PSQL
 )
@@ -8786,7 +8790,7 @@ SELECT pg_catalog.count(*)=10
           FROM pg_catalog.unnest(ARRAY['public.pubsub_event_streams','public.pubsub_event_outbox','public.pubsub_event_outbox_capacity','public.pubsub_event_outbox_domain_capacity','public.pubsub_event_outbox_publisher_capacity','public.pubsub_event_dead_letters']) relation)
   FROM pg_catalog.pg_proc routine
  WHERE routine.oid IN (
-   'public.northstar_pubsub_outbox_enqueue(uuid,uuid,text,int8,text,text,text,text,text,text,bytea,text[],uuid,int4,bool,text,timestamptz,timestamptz,uuid,text,uuid,uuid,bool,text,text)'::pg_catalog.regprocedure,
+   'public.northstar_pubsub_outbox_enqueue(uuid,uuid,text,int8,text,text,text,text,text,text,bytea,text[],uuid,int4,bool,text,timestamptz,timestamptz,uuid,text,uuid,uuid,bool,text,text,text)'::pg_catalog.regprocedure,
    'public.northstar_pubsub_outbox_shards_lock(uuid[])'::pg_catalog.regprocedure,
    'public.northstar_pubsub_outbox_claim(int4,int4)'::pg_catalog.regprocedure,
    'public.northstar_pubsub_outbox_acknowledge(uuid,uuid)'::pg_catalog.regprocedure,
@@ -8826,11 +8830,11 @@ pubsub_outbox_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
 BEGIN;
 SELECT public.northstar_pubsub_outbox_shards_lock(ARRAY['00000000-0000-0000-0000-000000002201','00000000-0000-0000-0000-000000002203']::uuid[])
    AND public.northstar_pubsub_outbox_shards_lock(ARRAY[]::uuid[]) IS NULL;
-SELECT stored IS TRUE AND event_sequence=1 FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002201',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002201',NULL,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL);
-SELECT (SELECT stored IS NULL FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002202',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002202',NULL,'pep','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL))
-   AND (SELECT stored IS NULL FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002202',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002202',0,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL))
-   AND (SELECT stored IS FALSE FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002201',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002201',NULL,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL))
-   AND (SELECT stored IS TRUE FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002203',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002203',NULL,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,pg_catalog.clock_timestamp()-INTERVAL '10 seconds',pg_catalog.clock_timestamp()-INTERVAL '1 second',NULL,NULL,NULL,NULL,NULL,NULL,NULL));
+SELECT stored IS TRUE AND event_sequence=1 FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002201',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002201',NULL,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);
+SELECT (SELECT stored IS NULL FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002202',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002202',NULL,'pep','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL))
+   AND (SELECT stored IS NULL FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002202',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002202',0,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL))
+   AND (SELECT stored IS FALSE FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002201',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002201',NULL,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,NULL,pg_catalog.clock_timestamp()+INTERVAL '1 hour',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL))
+   AND (SELECT stored IS TRUE FROM public.northstar_pubsub_outbox_enqueue('00000000-0000-0000-0000-000000002203',pg_catalog.gen_random_uuid(),'ci:pubsub:00000000-0000-0000-0000-000000002203',NULL,'pubsub','urn:example:ci','pubsub-direct','ci@outbox.example','outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),NULL,NULL,NULL,FALSE,NULL,pg_catalog.clock_timestamp()-INTERVAL '10 seconds',pg_catalog.clock_timestamp()-INTERVAL '1 second',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL));
 SELECT (SELECT pg_catalog.count(*) FROM public.northstar_pubsub_outbox_claim(0,30))=0;
 SELECT pg_catalog.count(*)=1 FROM public.northstar_pubsub_outbox_claim(1000,30)
  WHERE delivery_id='00000000-0000-0000-0000-000000002201' AND lease_token IS NOT NULL;

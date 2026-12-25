@@ -557,6 +557,10 @@ and Docker artifacts and their provenance. They do not repeat source CI.
 - [ ] Apply [migration `0265`](../migrations/0265_pubsub_outbox_claim_once.sql),
   which stops two nodes of a cluster from sending the same PubSub or PEP
   notification. Grants do not change. Nodes can be upgraded one by one.
+- [ ] Apply [migration `0266`](../migrations/0266_stranger_shares.sql),
+  which gives strangers a part of the offline queue, charges deliveries to the
+  subscriber that caused them and drops one old signature; reconcile exact
+  grants right after it and upgrade every node together.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

@@ -253,7 +253,8 @@ async fn remote_actor_branches_all_ask_the_hosted_domain_fold() {
     // proofs ask the fold for every domain they admit; since 0249 the two PEP
     // proofs decide a remote subscriber through northstar_remote_actor_connection.
     // The PubSub routines of 0262 ask it whose share of a node or of the event
-    // outbox an address uses.
+    // outbox an address uses, and those of 0266 whose delivery and whose part of
+    // the offline queue it is.
     let direct: Vec<String> = sqlx::query_scalar(
         "SELECT proc.proname::TEXT FROM pg_proc proc
           WHERE proc.pronamespace = current_schema()::regnamespace
@@ -268,9 +269,11 @@ async fn remote_actor_branches_all_ask_the_hosted_domain_fold() {
         direct,
         [
             "northstar_muc_actor_authorize",
+            "northstar_offline_queue_share",
             "northstar_peer_domain_admissible",
             "northstar_pep_subscription_insert",
             "northstar_pubsub_outbox_publisher",
+            "northstar_pubsub_outbox_subscriber",
             "northstar_pubsub_subscribe",
             "northstar_pubsub_subscriptions_owner_set",
             "northstar_remote_actor_connection",

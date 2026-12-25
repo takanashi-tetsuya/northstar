@@ -84,7 +84,7 @@ pub(crate) async fn enqueue_pubsub_outbox_at(
         let (stored, sequence) = sqlx::query_as::<_, (Option<bool>, Option<i64>)>(
             "SELECT stored,event_sequence FROM northstar_pubsub_outbox_enqueue(
                  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,
-                 $19,$20,$21,$22,$23,$24,$25)",
+                 $19,$20,$21,$22,$23,$24,$25,$26)",
         )
         .bind(delivery.delivery_id)
         .bind(delivery.event_id)
@@ -111,6 +111,7 @@ pub(crate) async fn enqueue_pubsub_outbox_at(
         .bind(subject.map(|subject| subject.recipient_is_local))
         .bind(subject.map(|subject| subject.event_kind.as_str()))
         .bind(subject.map(|subject| subject.authorization_mode.as_str()))
+        .bind(&delivery.payer)
         .fetch_one(&mut **transaction)
         .await
         .context("failed to atomically project PubSub notification outbox")?;

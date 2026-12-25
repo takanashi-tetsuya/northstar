@@ -4663,6 +4663,43 @@ if [ "$(grep -c '^CREATE OR REPLACE FUNCTION northstar_pubsub_outbox_claim($' "$
 fi
 echo "migration 0265 leases a PubSub delivery to one worker only"
 
+# Migration 0266 gives strangers their own part of the offline queue, the
+# event outbox and the open invitations of a MIX channel.
+stranger_shares_migration="migrations/0266_stranger_shares.sql"
+for required_fragment in \
+    'CREATE FUNCTION northstar_offline_queue_share(' \
+    "AND contact.subscription IN ('to', 'from', 'both')" \
+    'CREATE FUNCTION northstar_offline_queue_admits(' \
+    'IF held_messages >= max_messages OR held_bytes > max_bytes - requested_bytes THEN' \
+    'OR (held_messages < max_messages / 4' \
+    'CREATE FUNCTION northstar_pubsub_outbox_subscriber(' \
+    "RETURN 'subscriber-domain:' || CASE" \
+    'DROP FUNCTION northstar_pubsub_outbox_enqueue(' \
+    'CREATE FUNCTION northstar_pubsub_outbox_enqueue(' \
+    'ELSE northstar_pubsub_outbox_subscriber(requested_payer_jid) END;' \
+    'IF publisher_row.earlier_rows >= 97' \
+    'PERFORM northstar_stream_jid_require(requested_inviter, presented_credential);' \
+    'AND invitation.consumed_at IS NULL) >= 1000 THEN' \
+    'AND invitation.consumed_at IS NULL) >= 50' \
+    "AND role.role IN ('owner', 'administrator'))) >= 750" \
+    "pg_catalog.split_part(requested_inviter, '@', 2))" \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$stranger_shares_migration"; then
+        echo "migration 0266 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE OR REPLACE FUNCTION ' "$stranger_shares_migration")" -ne 2 ] \
+    || [ "$(grep -c '^CREATE FUNCTION ' "$stranger_shares_migration")" -ne 4 ] \
+    || [ "$(grep -c '^DROP ' "$stranger_shares_migration")" -ne 1 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|ALTER[[:space:]]+TABLE|CREATE[[:space:]]+(TABLE|TRIGGER|INDEX))\b' "$stranger_shares_migration"; then
+    echo "migration 0266 must only add the shares of strangers" >&2
+    exit 1
+fi
+echo "migration 0266 keeps strangers from using up what others need"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

@@ -66,7 +66,7 @@ async fn enqueue(
              $13,CASE WHEN $13::UUID IS NULL THEN NULL ELSE 'owner@outbox.example' END,
              NULL,NULL,CASE WHEN $13::UUID IS NULL THEN NULL ELSE FALSE END,
              CASE WHEN $13::UUID IS NULL THEN NULL ELSE 'publish' END,
-             CASE WHEN $13::UUID IS NULL THEN NULL ELSE 'causal-audience' END)",
+             CASE WHEN $13::UUID IS NULL THEN NULL ELSE 'causal-audience' END,NULL)",
     )
     .bind(delivery.delivery_id)
     .bind(delivery.event_id)
@@ -477,6 +477,17 @@ async fn pubsub_outbox_claims_skip_locked_rows_and_fence_their_token() {
 struct Source {
     node: String,
     pep_account: Option<Uuid>,
+    /// The subscriber that caused the deliveries.
+    payer: Option<String>,
+}
+
+impl Source {
+    fn paid_by(&self, subscriber: &str) -> Self {
+        Self {
+            payer: Some(subscriber.to_owned()),
+            ..self.clone()
+        }
+    }
 }
 
 /// A node of the PubSub service that `creator` made.
@@ -493,6 +504,7 @@ async fn node_of(pool: &PgPool, creator: &str) -> Source {
     Source {
         node,
         pep_account: None,
+        payer: None,
     }
 }
 
@@ -500,6 +512,7 @@ async fn pep_of(pool: &PgPool, bare_jid: &str) -> Source {
     Source {
         node: "urn:example:share:pep".to_owned(),
         pep_account: Some(crate::support::local_account(pool, bare_jid).await),
+        payer: None,
     }
 }
 
@@ -547,13 +560,14 @@ async fn enqueue_all(
                 $4,CASE WHEN $4::UUID IS NOT NULL THEN 'owner@local.test' END,NULL,NULL,
                 CASE WHEN $4::UUID IS NOT NULL THEN FALSE END,
                 CASE WHEN $4::UUID IS NOT NULL THEN 'publish' END,
-                CASE WHEN $4::UUID IS NOT NULL THEN 'causal-audience' END) result",
+                CASE WHEN $4::UUID IS NOT NULL THEN 'causal-audience' END,$6) result",
     )
     .bind(ids)
     .bind(domain)
     .bind(&source.node)
     .bind(source.pep_account)
     .bind(payload_bytes)
+    .bind(&source.payer)
     .fetch_one(&mut *connection)
     .await
 }
@@ -649,7 +663,7 @@ async fn pubsub_outbox_gives_each_publisher_a_share() {
              $1,$1,'share:'||$1,NULL,'pubsub',$2,'pubsub-direct','late@outbox.example',
              'outbox.example','<message/>',pg_catalog.decode(pg_catalog.repeat('07',32),'hex'),
              NULL,NULL,NULL,FALSE,NULL,clock_timestamp()-INTERVAL '10 seconds',
-             clock_timestamp()-INTERVAL '1 second',NULL,NULL,NULL,NULL,NULL,NULL,NULL)",
+             clock_timestamp()-INTERVAL '1 second',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)",
     )
     .bind(expired)
     .bind(&one.node)
@@ -714,6 +728,74 @@ async fn pubsub_outbox_gives_each_publisher_a_share() {
         390
     );
     huge.rollback().await.unwrap();
+    empty_outbox(&pool).await;
+}
+
+/// What a subscriber causes uses the share of the subscriber, or of the
+/// subscriber's server when this one does not host it, and never that of the
+/// publisher.
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to an isolated PostgreSQL database"]
+async fn pubsub_outbox_charges_a_subscriber_for_what_it_causes() {
+    let pool = crate::support::operation_mutation_pool().await;
+    crate::support::hosted_domain_recorded(&pool).await;
+    empty_outbox(&pool).await;
+    let hosted: String = sqlx::query_scalar("SELECT northstar_hosted_domain()")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let node = node_of(&pool, &local_jid("payer-node")).await;
+    let pep = pep_of(&pool, &local_jid("payer-pep")).await;
+    const SHARD: u8 = 24;
+    for (source, payer, same, others) in [
+        (
+            &pep,
+            "mallory@remote.test/1".to_owned(),
+            "eve@remote.test".to_owned(),
+            ["mallory@other.test".to_owned(), format!("bob@{hosted}")],
+        ),
+        (
+            &node,
+            format!("mallory@{hosted}/1"),
+            format!("mallory@{hosted}/2"),
+            ["eve@remote.test".to_owned(), format!("bob@{hosted}")],
+        ),
+    ] {
+        empty_outbox(&pool).await;
+        let mut filling = pool.begin().await.unwrap();
+        assert_eq!(
+            enqueue_all(
+                &mut filling,
+                &source.paid_by(&payer),
+                &ids_in(SHARD, 97),
+                None,
+                10
+            )
+            .await
+            .unwrap(),
+            97
+        );
+        filling.commit().await.unwrap();
+        assert_counters_match(&pool).await;
+        assert!(
+            !one_more(&pool, &source.paid_by(&payer), SHARD).await,
+            "{payer}"
+        );
+        assert!(
+            !one_more(&pool, &source.paid_by(&same), SHARD).await,
+            "{same}"
+        );
+        for other in others {
+            assert!(
+                one_more(&pool, &source.paid_by(&other), SHARD).await,
+                "{other}"
+            );
+        }
+        for publisher in [&pep, &node] {
+            assert!(one_more(&pool, publisher, SHARD).await, "{payer}");
+        }
+        assert_counters_match(&pool).await;
+    }
     empty_outbox(&pool).await;
 }
 

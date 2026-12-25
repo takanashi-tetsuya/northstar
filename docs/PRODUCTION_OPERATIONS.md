@@ -522,18 +522,28 @@ one hour from the first message on:
 | Sender | Counted for | Limit in an hour |
 |---|---|---|
 | without a presence subscription in either direction | the recipient, all such senders together | 200 messages, 8 MiB |
+| the same senders | their domain and the recipient | 150 messages, 6 MiB |
 | the same senders | their domain, all recipients together | 2,000 messages |
 | a contact, or an address that a client of the recipient has sent presence to | this sender and recipient | 3,600 messages, 64 MiB |
-| a PubSub service that is not a contact, with notifications that contain no text | the recipient, all services together | 3,600 messages, 16 MiB |
-| any archive that a client reads, page by page | the recipient, all archives together | 36,000 messages, 64 MiB |
+| PubSub services that are not contacts, with notifications that contain no text | their domain and the recipient | 3,600 messages, 16 MiB |
+| the same services | the recipient, all services together | 7,200 messages, 32 MiB |
+| archives that a client reads, page by page | their domain and the recipient | 36,000 messages, 64 MiB |
+| the same archives, except those of contacts and of rooms that the client has joined | the recipient, all archives together | 144,000 messages, 256 MiB |
 
 Ten receipts, chat states or errors count as one message, but their size counts
-in full. A message over a limit is refused with `wait/resource-constraint`, and
+in full. A receipt or chat state with a `<store/>` hint is stored for a recipient
+who is offline and counts as a whole message. A message over a limit is refused with `wait/resource-constraint`, and
 the federation stream stays open. Group chat of a room that the client has joined
 is not limited. In a cluster, the node with the federation stream does not know
 the rooms of a client on another node; that group chat is limited to 36,000
-messages and 64 MiB for one recipient. Messages of components and errors that
+messages and 64 MiB for one recipient and domain, and to four times as much for
+all domains. Messages of components and errors that
 this server creates itself are not counted.
+
+The senders in the first row have at most a quarter of the recipient's offline
+queue (`OFFLINE_MAX_MESSAGES_PER_ACCOUNT`, `OFFLINE_MAX_BYTES_PER_ACCOUNT`), so
+that they cannot keep out the messages of contacts and of the accounts of this
+server. Invitations from the rooms of this server have another quarter.
 
 The limits are fixed. The counters live in the memory of each process, do not
 survive a restart, and each node of a cluster counts for itself.
@@ -2187,6 +2197,13 @@ change, and nodes can be upgraded one by one.
 function that hands out PubSub and PEP notifications. In a cluster, two nodes
 that asked at the same moment could both send one. Grants do not change, and
 nodes can be upgraded one by one.
+
+[Migration `0266`](../migrations/0266_stranger_shares.sql) gives strangers of
+other servers a quarter of an account's offline queue, charges the last item
+that a new subscriber gets to the subscriber instead of the publisher, and
+limits the open invitations of MIX participants without a role. Reconcile exact
+grants right after it and upgrade every node together: an older node cannot
+queue a PubSub or PEP notification any more. What is above a limit stays.
 
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement

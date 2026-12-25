@@ -196,8 +196,21 @@ operators. This list contains all of them.
   of a channel leaves it, and its lists and open invitations have a limit
   (migration 0263).
 - Limit the messages that a user can get from other servers: 200 an hour from
-  all strangers together, 3,600 from one contact. Beyond that the sender gets
-  an error; group chats that the user joined are not concerned.
+  all strangers together, 150 of them from one server, and 3,600 from one
+  contact. Beyond that the sender gets an error; group chats that the user
+  joined are not concerned.
+- Let strangers on other servers use only a quarter of the offline queue of a
+  user, and invitations from rooms another quarter. They could fill it, and
+  then nobody could leave a message (migration `0266`).
+- Charge the last item that a new subscriber gets to the subscriber. Somebody
+  who subscribed again and again could stop the PubSub and PEP publishes of
+  another user. Notifications for a server that is gone or blocked no longer
+  use up the share of the publisher either.
+- Leave room for the invitations of the owners and administrators of a MIX
+  channel. A single participant could use up all of them. The invitations of
+  somebody who is banned from the channel no longer work.
+- Ask before the web client trusts an old device of the own account that had no
+  keys at first and publishes some later.
 - Deliver the error of a message that another Northstar server refused. It was
   dropped as malformed, so nobody learned that the address does not exist or
   that a limit was reached. A server that writes the namespace on every element

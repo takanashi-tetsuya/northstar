@@ -157,6 +157,7 @@ MIGRATIONS = {
     "0261": ROOT / "migrations/0261_account_enumeration_and_passkey_authority.sql",
     "0262": ROOT / "migrations/0262_pubsub_publisher_shares.sql",
     "0263": ROOT / "migrations/0263_mix_peer_controls.sql",
+    "0266": ROOT / "migrations/0266_stranger_shares.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
 }
 
@@ -165,6 +166,12 @@ MIGRATIONS = {
 # well as every newly introduced capability, while the canonical manifest keeps
 # ownership attributed to the migration that first introduced the identity.
 RESECURED_BY_MIGRATION = {
+    # Migration 0266 limits the open invitations of MIX participants and voids
+    # those of a banned inviter.
+    "0266": {
+        "northstar_mix_invitation_consume(uuid,text,text,bytea)",
+        "northstar_mix_invitation_issue(uuid,uuid,text,text,bytea,int8,text)",
+    },
     # Migration 0262 limits what one publisher, one remote domain and one node
     # owner can take; the five replaced capabilities keep their signatures.
     "0262": {
@@ -337,6 +344,13 @@ RESECURED_BY_MIGRATION = {
 # manifest no longer lists it. Each entry names the dropping migration, which
 # must contain the exact DROP.
 RETIRED_BY_LATER_MIGRATION = {
+    # Migration 0266 adds whose share a delivery uses to the outbox enqueue.
+    "0225": [("0266", {
+            "northstar_pubsub_outbox_enqueue(uuid,uuid,text,int8,text,text,text,text,text,text,bytea,text[],uuid,int4,bool,text,timestamptz,timestamptz,uuid,text,uuid,uuid,bool,text,text)",
+        })],
+    "0262": [("0266", {
+            "northstar_pubsub_outbox_enqueue(uuid,uuid,text,int8,text,text,text,text,text,text,bytea,text[],uuid,int4,bool,text,timestamptz,timestamptz,uuid,text,uuid,uuid,bool,text,text)",
+        })],
     # Migration 0263 adds the sender to the MIX delivery event insert.
     "0230": [("0263", {"northstar_mix_delivery_event_insert(uuid,uuid,text,text,uuid,bool,bool)"})],
     # Migration 0245 binds the C2S MIX actors to stream credentials and drops
@@ -539,7 +553,7 @@ REPLACEMENT_HARDENING_SUCCESSORS = {
 
 ROW = re.compile(
     r"^\s*\('([^']+\([^']*\))','(runtime|storage|command|auth|private)',"
-    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248|0250|0251|0252|0253|0254|0255|0256|0257|0262|0263)'\)[,;]\s*$",
+    r"'(baseline-0111|0112|0113|0114|0126|0127|0128|0131|0144|0145|0146|0149|0150|0151|0153|0154|0155|0156|0157|0161|0162|0170|0171|0173|0174|0175|0176|0177|0178|0179|0180|0181|0182|0183|0184|0185|0187|0188|0193|0194|0196|0197|0198|0200|0201|0202|0203|0204|0206|0208|0209|0210|0211|0212|0213|0214|0215|0216|0217|0218|0219|0220|0221|0222|0223|0224|0225|0226|0227|0228|0229|0230|0231|0232|0233|0234|0236|0237|0238|0239|0240|0241|0242|0243|0244|0245|0246|0247|0248|0250|0251|0252|0253|0254|0255|0256|0257|0262|0263|0266)'\)[,;]\s*$",
     re.MULTILINE,
 )
 RELATION_ROW = re.compile(
@@ -1371,7 +1385,7 @@ by_workload = {
 }
 by_origin = {
     origin: {signature for signature, _, row_origin in rows if row_origin == origin}
-    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248", "0250", "0251", "0252", "0253", "0254", "0255", "0256", "0257", "0262", "0263")
+    for origin in ("baseline-0111", "0112", "0113", "0114", "0126", "0127", "0128", "0131", "0144", "0145", "0146", "0149", "0150", "0151", "0153", "0154", "0155", "0156", "0157", "0161", "0162", "0170", "0171", "0173", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0187", "0188", "0193", "0194", "0196", "0197", "0198", "0200", "0201", "0202", "0203", "0204", "0206", "0208", "0209", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219", "0220", "0221", "0222", "0223", "0224", "0225", "0226", "0227", "0228", "0229", "0230", "0231", "0232", "0233", "0234", "0236", "0237", "0238", "0239", "0240", "0241", "0242", "0243", "0244", "0245", "0246", "0247", "0248", "0250", "0251", "0252", "0253", "0254", "0255", "0256", "0257", "0262", "0263", "0266")
 }
 
 # The table's CHECK constraint is what a live database enforces, so it must
@@ -2941,7 +2955,6 @@ if not PROFILE_STORAGE_RUNTIME <= by_workload["runtime"]:
 # Migration 0225: the XEP-0060/XEP-0163 event outbox, its ordering streams,
 # capacity counters and dead letters. Runtime keeps SELECT on all five.
 PUBSUB_OUTBOX_RUNTIME = {
-    "northstar_pubsub_outbox_enqueue(uuid,uuid,text,int8,text,text,text,text,text,text,bytea,text[],uuid,int4,bool,text,timestamptz,timestamptz,uuid,text,uuid,uuid,bool,text,text)",
     "northstar_pubsub_outbox_claim(int4,int4)",
     "northstar_pubsub_outbox_acknowledge(uuid,uuid)",
     "northstar_pubsub_outbox_renew(uuid,uuid,int4)",
@@ -2973,6 +2986,24 @@ if "northstar_pubsub_outbox_shards_lock(uuid[])" not in by_workload["runtime"]:
     fail("the PubSub outbox shard lock must stay runtime")
 if not PUBSUB_SHARE_PRIVATE <= by_workload["private"]:
     fail("the PubSub outbox publisher rule and triggers must stay private")
+
+# Migration 0266: the enqueue names who caused a delivery, a private rule turns
+# that into a share, and strangers have a part of the offline queue only.
+STRANGER_SHARE_RUNTIME = {
+    "northstar_pubsub_outbox_enqueue(uuid,uuid,text,int8,text,text,text,text,text,text,bytea,text[],uuid,int4,bool,text,timestamptz,timestamptz,uuid,text,uuid,uuid,bool,text,text,text)",
+    "northstar_offline_queue_admits(uuid,text,int8,int8,int8)",
+}
+STRANGER_SHARE_PRIVATE = {
+    "northstar_pubsub_outbox_subscriber(text)",
+    "northstar_offline_queue_share(uuid,text)",
+}
+require_exact(
+    "stranger shares", by_origin["0266"], STRANGER_SHARE_RUNTIME | STRANGER_SHARE_PRIVATE
+)
+if not STRANGER_SHARE_RUNTIME <= by_workload["runtime"]:
+    fail("the outbox enqueue and the offline queue rule must stay runtime")
+if not STRANGER_SHARE_PRIVATE <= by_workload["private"]:
+    fail("the PubSub outbox subscriber rule must stay private")
 
 # Migration 0226: the S2S and component outbox and its enqueue generation row.
 # Runtime keeps SELECT on both tables.

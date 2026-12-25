@@ -8,7 +8,7 @@ use northstar_message_core::DirectSpoolEligibility;
 // Still named through this module by `src/node/hosts/s2s_inbound_tests.rs` (S28 federation path).
 pub use northstar_message_core::{OfflineStoreOutcome, OfflineStorePolicy};
 use northstar_postgres::cluster_lock::lock_direct_spool_instance_claims_in_transaction;
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, Row, Transaction};
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
@@ -22,6 +22,29 @@ pub const OFFLINE_DEDUPE_CAPACITY_SHARDS: u8 = 64;
 pub const MAX_OFFLINE_DEDUPE_PER_SHARD: i32 = 32_768;
 pub const MAX_OFFLINE_DEDUPE_PER_RECIPIENT: i64 = 4_096;
 pub const OFFLINE_DEDUPE_FOREGROUND_CLEANUP: i64 = 128;
+
+/// Whether the offline queue has room for one more message (migration 0266).
+/// Strangers of other servers have a part of it only, so that they cannot keep
+/// out the messages of everybody else. The caller holds the queue's lock.
+pub(crate) async fn offline_queue_admits(
+    transaction: &mut Transaction<'_, Postgres>,
+    recipient_id: Uuid,
+    sender_jid: &str,
+    stanza: &str,
+    max_messages: i64,
+    max_bytes: i64,
+) -> Result<bool> {
+    let admitted: Option<bool> =
+        sqlx::query_scalar("SELECT northstar_offline_queue_admits($1,$2,$3,$4,$5)")
+            .bind(recipient_id)
+            .bind(sender_jid)
+            .bind(i64::try_from(stanza.len()).unwrap_or(i64::MAX))
+            .bind(max_messages)
+            .bind(max_bytes)
+            .fetch_one(&mut **transaction)
+            .await?;
+    admitted.ok_or_else(|| anyhow::anyhow!("the offline queue refused the message's arguments"))
+}
 
 #[cfg(any(test, feature = "test-support"))]
 pub async fn store_offline(
@@ -278,19 +301,16 @@ async fn store_offline_idempotent_inner(
             .execute(&mut *transaction)
             .await?;
     }
-    let (current_messages, current_bytes): (i64, i64) = sqlx::query_as(
-        "SELECT COUNT(*)::BIGINT, COALESCE(SUM(octet_length(stanza)), 0)::BIGINT
-           FROM offline_messages WHERE recipient_id = $1",
+    let has_room = offline_queue_admits(
+        &mut transaction,
+        recipient_id,
+        sender_jid,
+        stanza,
+        policy.max_messages,
+        policy.max_bytes,
     )
-    .bind(recipient_id)
-    .fetch_one(&mut *transaction)
     .await?;
-    let stanza_bytes = i64::try_from(stanza.len()).unwrap_or(i64::MAX);
-    if current_messages >= policy.max_messages
-        || current_bytes
-            .checked_add(stanza_bytes)
-            .is_none_or(|projected| projected > policy.max_bytes)
-    {
+    if !has_room {
         return Ok(OfflineStoreOutcome::QuotaExceeded);
     }
     let offline_message_id = Uuid::new_v4();

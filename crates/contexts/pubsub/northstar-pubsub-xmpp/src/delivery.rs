@@ -23,7 +23,7 @@ use std::sync::{
 use std::time::Duration;
 use uuid::Uuid;
 
-use crate::notification_delivery::RecipientWithoutSession;
+use crate::notification_delivery::{RecipientServerRefused, RecipientWithoutSession};
 
 /// The stanza routes a PubSub delivery outside a client request uses; the
 /// composition root binds them to its local, cluster and federation routes.
@@ -140,7 +140,7 @@ const RESUMPTION_MARGIN_SECONDS: u64 = 60;
 /// away. Later notifications for the recipient wait behind this one, and every
 /// waiting row uses the publisher's share of the outbox. The age of the row
 /// decides rather than its attempts, so that those behind it do not each wait
-/// again. A recipient with a session, and every remote one, keeps the retries.
+/// again. A recipient with a session keeps the retries.
 fn recipient_stayed_away(
     error: &anyhow::Error,
     created_at: DateTime<Utc>,
@@ -153,6 +153,21 @@ fn recipient_stayed_away(
             .signed_duration_since(created_at.max(delivering_since))
             .num_seconds()
             >= tolerance_seconds
+}
+
+/// How often a full queue to another server is tried. The last try comes about
+/// half a minute after the first.
+const FULL_QUEUE_ATTEMPTS: i32 = 5;
+
+/// Whether a failed delivery is given up because the recipient's server does
+/// not get it. What is queued for a server that is gone fills its own queue;
+/// waiting here as well, it would use up the share of the publisher.
+fn server_stays_out_of_reach(error: &anyhow::Error, attempt_count: i32) -> bool {
+    match error.downcast_ref::<RecipientServerRefused>() {
+        Some(RecipientServerRefused::Always) => true,
+        Some(RecipientServerRefused::QueueFull) => attempt_count >= FULL_QUEUE_ATTEMPTS,
+        None => false,
+    }
 }
 
 /// Durable PubSub event delivery and its exact routing and metrics capabilities.
@@ -244,11 +259,13 @@ impl<R: PubSubOutboxRepository, N: PubSubDeliveryRoutes> PubSubEventOutboxWorker
             self.delivering_since,
             self.session_tolerance_seconds,
             now,
-        ) {
+        ) || server_stays_out_of_reach(error, item.attempt_count)
+        {
             tracing::debug!(
                 delivery_id = %item.delivery_id,
                 event_id = %item.event_id,
-                "dropping a PubSub notification whose recipient has no session"
+                reason = %error,
+                "dropping a PubSub notification that does not reach its recipient"
             );
             self.acknowledge(item).await?;
             return Ok(());
@@ -912,7 +929,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_notification_is_dropped_when_its_recipient_stays_away() {
+    async fn a_notification_is_dropped_when_it_does_not_reach_its_recipient() {
         const STARTED: i64 = 1_800_000_000;
         let clock = Arc::new(MovingClock(STARTED.into()));
         let settlements = Settlements::default();
@@ -960,6 +977,22 @@ mod tests {
         };
         let absent = || anyhow::Error::from(RecipientWithoutSession);
         let busy = || anyhow::anyhow!("no PubSub resource accepted the notification");
+        let refused = |refusal: RecipientServerRefused| anyhow::Error::from(refusal);
+        for (attempt_count, refusal, expected) in [
+            (1, RecipientServerRefused::Always, "acknowledged"),
+            (1, RecipientServerRefused::QueueFull, "retried"),
+            (4, RecipientServerRefused::QueueFull, "retried"),
+            (5, RecipientServerRefused::QueueFull, "acknowledged"),
+        ] {
+            let mut item = item(STARTED);
+            item.attempt_count = attempt_count;
+            context.retry(&item, &refused(refusal)).await.unwrap();
+            assert_eq!(
+                std::mem::take(&mut *seen.lock().unwrap()),
+                [expected],
+                "{attempt_count} {refusal}"
+            );
+        }
         for (created, now, error, expected) in [
             // The recipient can still resume its stream for five minutes.
             (STARTED + 10, STARTED + 369, absent(), "retried"),
@@ -973,7 +1006,7 @@ mod tests {
                 absent().context("routing the notification"),
                 "acknowledged",
             ),
-            // A session that takes nothing, and another server, keep the retries.
+            // A session that takes nothing keeps the retries.
             (STARTED - 600, STARTED + 3_000, busy(), "retried"),
         ] {
             clock.0.store(now, Ordering::Relaxed);

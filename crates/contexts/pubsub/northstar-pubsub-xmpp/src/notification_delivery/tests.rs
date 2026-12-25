@@ -100,7 +100,12 @@ mod routing {
             false
         }
 
-        async fn send_federated(&self, _: &str, _: String, _: Option<String>) -> bool {
+        async fn send_federated(
+            &self,
+            _: &str,
+            _: String,
+            _: Option<String>,
+        ) -> FederationAdmissionOutcome {
             unreachable!("these tests deliver to the local domain")
         }
     }

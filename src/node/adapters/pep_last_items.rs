@@ -113,13 +113,17 @@ impl PubSubNotificationPorts for PepLastItemsAdapters {
         self.policy.prepared_domain_allowed(domain)
     }
 
-    async fn send_federated(&self, domain: &str, message: String, sender: Option<String>) -> bool {
+    async fn send_federated(
+        &self,
+        domain: &str,
+        message: String,
+        sender: Option<String>,
+    ) -> northstar_federation_core::FederationAdmissionOutcome {
         self.federation
             .admit(northstar_federation_core::FederationAdmission {
                 bounce_to: sender,
                 ..northstar_federation_core::FederationAdmission::server_assigned(domain, message)
             })
             .await
-            .is_admitted()
     }
 }

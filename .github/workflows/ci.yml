@@ -513,9 +513,19 @@ jobs:
               assert service["pull_policy"] == "always", name
           PY
           rm -f "$release_config"
-          docker build --tag northstar-ci:local .
-          docker build --file deploy/backup.Dockerfile --tag northstar-backup-ci:local .
-          docker build --file deploy/database-grants.Dockerfile --tag northstar-database-grants-ci:local .
+          commit="$(git rev-parse HEAD)"
+          build_args=(--build-arg "NORTHSTAR_VERSION=$package_version" --build-arg "VCS_REF=$commit")
+          docker build "${build_args[@]}" --tag northstar-ci:local .
+          docker build "${build_args[@]}" --file deploy/backup.Dockerfile --tag northstar-backup-ci:local .
+          docker build "${build_args[@]}" --file deploy/database-grants.Dockerfile --tag northstar-database-grants-ci:local .
+          # The release workflow makes the same check, but only after it has built every package.
+          release_evidence="$(mktemp -d)"
+          for name in northstar northstar-backup northstar-database-grants; do
+            docker tag "$name-ci:local" "northstar-release-test:$commit"
+            python3 scripts/release-image-check.py --image "northstar-release-test:$commit" --name "$name" \
+              --version "$package_version" --commit "$commit" --evidence "$release_evidence/$name.json"
+          done
+          rm -rf "$release_evidence"
           test "$(docker image inspect --format '{{.Config.User}}' northstar-ci:local)" = '10001:10001'
           test "$(docker image inspect --format '{{.Config.User}}' northstar-backup-ci:local)" = '10001:10001'
           test "$(docker image inspect --format '{{.Config.User}}' northstar-database-grants-ci:local)" = '10001:10001'

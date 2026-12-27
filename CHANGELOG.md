@@ -153,6 +153,11 @@ operators. This list contains all of them.
   connection. A message or a presence that was on its way at that moment was
   lost without a trace, and room messages from other servers were refused, so
   that a room could remove the person (migration 0268).
+- Keep the messages of a room for a client that is away while the server
+  restarts. When the client resumed its session, it was in the room again but
+  never got what had been said in between. The messages were only in the
+  history of the room. A cluster still has this gap, see `SM-CLUSTER-RESTART`
+  in `docs/KNOWN_ISSUES.md` (migration 0269).
 - Give a device that has lost its connection for a moment what the other
   devices of the account get meanwhile: messages, copies of sent messages,
   presence, changes of the contact list and of the block list, and PubSub

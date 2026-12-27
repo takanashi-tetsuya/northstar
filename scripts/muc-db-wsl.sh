@@ -311,6 +311,9 @@ cargo test --locked --offline -p northstar-db-it \
   room::muc_live_audience::a_restarted_server_ends_the_occupancies_that_cannot_be_resumed \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \
+  room::muc_live_audience::a_restarted_server_takes_over_the_occupants_that_can_be_resumed \
+  -- --ignored --exact --nocapture
+cargo test --locked --offline -p northstar-db-it \
   room::muc_lifecycle_effects::occupied_locked_room_expiry_revokes_the_creator_and_returns_exact_effects \
   -- --ignored --exact --nocapture
 cargo test --locked --offline -p northstar-db-it \

@@ -10,10 +10,10 @@ use northstar_room_core::{
 };
 use northstar_room_postgres::{
     cluster_muc::{
-        associate_cluster_muc_sm_session, claim_cluster_muc_occupancy, end_abandoned_occupancies,
-        kick_cluster_muc_occupancy, transition_cluster_muc_occupancy, ClusterMucJoin,
-        ClusterMucJoinOutcome, ClusterMucOccupancy, ClusterMucOccupancyTarget, ClusterMucPrincipal,
-        ClusterMucTransitionOutcome,
+        adopt_suspended_occupancies, associate_cluster_muc_sm_session, claim_cluster_muc_occupancy,
+        end_abandoned_occupancies, kick_cluster_muc_occupancy, transition_cluster_muc_occupancy,
+        ClusterMucJoin, ClusterMucJoinOutcome, ClusterMucOccupancy, ClusterMucOccupancyTarget,
+        ClusterMucPrincipal, ClusterMucTransitionOutcome,
     },
     muc::{
         get_or_create_muc_room, muc_room, update_muc_config, MucConfigUpdate,
@@ -839,5 +839,86 @@ async fn a_restarted_server_ends_the_occupancies_that_cannot_be_resumed() {
     // The remote application can join again at once.
     let returned = join(pool, room, "guest", "guest", "remote.test", "node-b", None).await;
     assert_eq!(states(&returned).await, "active");
+    fixture.cleanup().await;
+}
+
+/// After a restart, an occupant whose stream can still be resumed belongs to
+/// the new process, even if its lease ended while no server ran. An occupant
+/// whose stream is over does not, and neither does one that was not suspended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires TEST_DATABASE_URL; uses and removes a random isolated schema"]
+async fn a_restarted_server_takes_over_the_occupants_that_can_be_resumed() {
+    let fixture = Fixture::new().await;
+    let (pool, owner) = (&fixture.pool, &fixture.owner);
+    let stream = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO sm_resume_sessions
+         (id,token_hash,user_id,auth_generation,full_jid,resource,connection_id,
+          resume_timeout_seconds,peer_ip,live_lease_until,expires_at,resumable)
+         VALUES($1,$2,$3,$4,$5,'phone',$6,300,'127.0.0.1',
+                NOW()+INTERVAL '5 minutes',NOW()+INTERVAL '5 minutes',TRUE)",
+    )
+    .bind(stream)
+    .bind(vec![9_u8; 32])
+    .bind(fixture.user)
+    .bind(fixture.auth_generation)
+    .bind(&owner.full_jid)
+    .bind(owner.connection_uuid)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(associate_cluster_muc_sm_session(
+        pool,
+        &ClusterMucOccupancyTarget::from(owner),
+        &owner.owner_node_id,
+        stream,
+    )
+    .await
+    .unwrap());
+    let adopt = async |node: &'static str| {
+        adopt_suspended_occupancies(pool, DOMAIN, node, Duration::from_secs(90))
+            .await
+            .unwrap()
+    };
+    assert!(adopt("node-b").await.is_empty());
+
+    sqlx::query(
+        "UPDATE cluster_muc_occupancies
+            SET state='suspended',lease_until=clock_timestamp()-INTERVAL '1 second'
+          WHERE occupant_incarnation=$1",
+    )
+    .bind(owner.occupant_incarnation)
+    .execute(pool)
+    .await
+    .unwrap();
+    let adopted = adopt("node-b").await;
+    assert_eq!(adopted.len(), 1);
+    assert_eq!(adopted[0].full_jid, owner.full_jid);
+    assert_eq!(adopted[0].nick, owner.nick);
+    assert_eq!(adopted[0].sm_session_id, Some(stream));
+    assert_eq!(adopted[0].cluster_epoch, owner.occupant_incarnation);
+    assert_eq!(
+        adopted[0].room_jid,
+        format!("{LOCALPART}@conference.{DOMAIN}")
+    );
+    let row: (String, String, bool) = sqlx::query_as(
+        "SELECT owner_node_id,state,lease_until>clock_timestamp()+INTERVAL '60 seconds'
+           FROM cluster_muc_occupancies WHERE occupant_incarnation=$1",
+    )
+    .bind(owner.occupant_incarnation)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(row, ("node-b".to_owned(), "suspended".to_owned(), true));
+
+    sqlx::query(
+        "UPDATE sm_resume_sessions
+            SET expires_at=clock_timestamp()-INTERVAL '1 second' WHERE id=$1",
+    )
+    .bind(stream)
+    .execute(pool)
+    .await
+    .unwrap();
+    assert!(adopt("node-c").await.is_empty());
     fixture.cleanup().await;
 }

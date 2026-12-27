@@ -311,6 +311,47 @@ pub fn insert_restored_muc_occupant(
     }
 }
 
+/// Rebuild the occupants of streams that were suspended before this process
+/// started. PostgreSQL owns the queue of such a stream, and all its rooms share
+/// one endpoint. Returns how many occupants are in the table now.
+pub fn restore_suspended_occupants(
+    occupants: &DashMap<String, MucOccupant>,
+    suspended_sessions: &DashMap<uuid::Uuid, Arc<SuspendedMucEndpoint>>,
+    suspended: Vec<SerializableMucOccupant>,
+) -> usize {
+    let mut restored = 0;
+    for occupant in suspended {
+        let Some(sm_session_id) = occupant.sm_session_id else {
+            continue;
+        };
+        let endpoint = canonical_suspended_muc_endpoint(
+            suspended_sessions,
+            sm_session_id,
+            Arc::new(SuspendedMucEndpoint::new_durable(sm_session_id)),
+        );
+        let key = northstar_room_core::stanza::muc_occupant_key(&occupant.room_jid, &occupant.nick);
+        restored += usize::from(insert_restored_muc_occupant(
+            occupants,
+            key,
+            MucOccupant {
+                full_jid: occupant.full_jid,
+                room_jid: occupant.room_jid,
+                nick: occupant.nick,
+                endpoint: MucOccupantEndpoint::Suspended(endpoint),
+                affiliation: occupant.affiliation,
+                role: occupant.role,
+                room_non_anonymous: occupant.room_non_anonymous,
+                occupant_id: occupant.occupant_id,
+                cluster_epoch: occupant.cluster_epoch,
+                connection_id: occupant.connection_id,
+                sm_session_id: Some(sm_session_id),
+                payload: occupant.payload,
+            },
+        ));
+    }
+    restored
+}
+
 /// Own the membership identities before any asynchronous association work.
 /// Even an iterator whose yielded item has been cloned can retain its current
 /// DashMap shard guard. No live map iterator may cross the backend await.

@@ -412,11 +412,9 @@ async fn run() -> Result<()> {
         .await
         .context("database schema verification failed")?;
     startup_phase.complete();
-    let ended_occupants = if owns_all_sessions {
-        runtime::predecessor::end_abandoned_work(&pool, &config.domain).await?
-    } else {
-        runtime::predecessor::EndedOccupants::default()
-    };
+    if owns_all_sessions {
+        runtime::predecessor::end_abandoned_work(&pool).await?;
+    }
     // Startup reconciliation owns a PostgreSQL advisory lock with its own
     // transaction-local 30-second bound. Do not wrap that authoritative
     // serialization in the much shorter runtime lease-I/O budget: a peer may
@@ -474,6 +472,11 @@ async fn run() -> Result<()> {
         cancel.clone(),
     )
     .await?;
+    let ended_occupants = if owns_all_sessions {
+        runtime::predecessor::take_over_occupants(&state).await?
+    } else {
+        runtime::predecessor::EndedOccupants::default()
+    };
     startup_phase.complete();
     // XEP-0133 restart/shutdown requests a graceful stop rather than
     // cancelling the root token, so it takes the SIGTERM path below

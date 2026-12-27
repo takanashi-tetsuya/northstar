@@ -636,24 +636,89 @@ pub async fn end_abandoned_occupancies(
         let secret: Option<Vec<u8>> = room.get("occupant_id_secret");
         for occupant in occupants.iter().map(occupancy_from_row) {
             remote.push(SerializableMucOccupant {
-                room_jid: format!("{}@conference.{domain}", room.get::<&str, _>("localpart")),
-                occupant_id: secret.as_deref().map_or_else(String::new, |secret| {
-                    northstar_room_core::stanza::muc_occupant_id(secret, &occupant.bare_jid)
-                }),
-                full_jid: occupant.full_jid,
-                nick: occupant.nick,
-                affiliation: occupant.affiliation,
-                role: occupant.role,
-                room_non_anonymous: room.get("non_anonymous"),
-                cluster_epoch: occupant.occupant_incarnation,
-                connection_id: occupant.connection_uuid,
-                federated_domain: occupant.authenticated_domain,
-                sm_session_id: None,
                 payload: String::new(),
+                ..serializable_occupant(
+                    occupant,
+                    format!("{}@conference.{domain}", room.get::<&str, _>("localpart")),
+                    secret.as_deref(),
+                    room.get("non_anonymous"),
+                )
             });
         }
     }
     Ok(remote)
+}
+
+/// Makes `node_id` the owner of the occupants whose suspended stream can still
+/// be resumed, and returns them.
+///
+/// Only the process that owns every client session may do this, before it
+/// accepts connections and before [`end_abandoned_occupancies`].
+pub async fn adopt_suspended_occupancies(
+    pool: &PgPool,
+    domain: &str,
+    node_id: &str,
+    lease: Duration,
+) -> Result<Vec<SerializableMucOccupant>> {
+    validate_node_id(node_id)?;
+    let adopted: Option<i64> =
+        sqlx::query_scalar("SELECT northstar_cluster_muc_occupancy_adopt_suspended($1,$2)")
+            .bind(node_id)
+            .bind(i32::try_from(validate_lease(lease)?)?)
+            .fetch_one(pool)
+            .await?;
+    if adopted.context("the suspended room occupants were not taken over")? == 0 {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query(
+        "SELECT o.*,r.localpart AS room_localpart,r.occupant_id_secret,r.non_anonymous
+           FROM cluster_muc_occupancies o
+           JOIN muc_rooms r ON r.id=o.room_id AND r.room_epoch=o.room_epoch
+                AND r.destroyed_at IS NULL
+          WHERE o.owner_node_id=$1 AND o.state='suspended'
+          ORDER BY o.room_id,o.occupancy_epoch",
+    )
+    .bind(node_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|row| {
+            let secret: Option<Vec<u8>> = row.get("occupant_id_secret");
+            let localpart: String = row.get("room_localpart");
+            let occupant = occupancy_from_row(row);
+            serializable_occupant(
+                occupant,
+                format!("{localpart}@conference.{domain}"),
+                secret.as_deref(),
+                row.get("non_anonymous"),
+            )
+        })
+        .collect())
+}
+
+fn serializable_occupant(
+    occupant: ClusterMucOccupancy,
+    room_jid: String,
+    occupant_id_secret: Option<&[u8]>,
+    room_non_anonymous: bool,
+) -> SerializableMucOccupant {
+    SerializableMucOccupant {
+        room_jid,
+        occupant_id: occupant_id_secret.map_or_else(String::new, |secret| {
+            northstar_room_core::stanza::muc_occupant_id(secret, &occupant.bare_jid)
+        }),
+        full_jid: occupant.full_jid,
+        nick: occupant.nick,
+        affiliation: occupant.affiliation,
+        role: occupant.role,
+        room_non_anonymous,
+        cluster_epoch: occupant.occupant_incarnation,
+        connection_id: occupant.connection_uuid,
+        federated_domain: occupant.authenticated_domain,
+        sm_session_id: occupant.sm_session_id,
+        payload: occupant.presence_payload,
+    }
 }
 
 /// Bounded, multi-node-safe expiry sweep. The room row serializes this with

@@ -4753,6 +4753,29 @@ if [ "$(grep -c '^CREATE ' "$replaced_stream_migration")" -ne 4 ] \
 fi
 echo "migration 0268 ends replaced streams and keeps what a suspended one is sent"
 
+# Migration 0269 adds the takeover of suspended room occupants after a restart.
+suspended_occupants_migration="migrations/0269_suspended_room_occupants.sql"
+for required_fragment in \
+    'CREATE FUNCTION northstar_cluster_muc_occupancy_adopt_suspended(' \
+    "WHERE occupancy.state = 'suspended'" \
+    'AND stream.full_jid = occupancy.full_jid' \
+    'AND stream.resumable' \
+    'AND stream.expires_at > pg_catalog.clock_timestamp();' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$suspended_occupants_migration"; then
+        echo "migration 0269 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE ' "$suspended_occupants_migration")" -ne 1 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|DROP|ALTER[[:space:]]+TABLE)\b' "$suspended_occupants_migration"; then
+    echo "migration 0269 must only add the takeover of suspended room occupants" >&2
+    exit 1
+fi
+echo "migration 0269 keeps suspended room occupants over a restart"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

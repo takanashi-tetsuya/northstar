@@ -278,6 +278,7 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (265,'pubsub outbox claim once',pg_catalog.decode('7b838a3957a1e0759035bccebcfcf3a98edea33bd2ab49f87f9829dee82e0c15a37de3b3e5bdd9b33fcc5fd0e59e6b8c','hex')),
   (266,'stranger shares',pg_catalog.decode('688d2785cff8e9c112fd08af3a7fca7036b79c576899f2ebc583abf6fd0d2bbca5c819897077172834b39d8233dd29e2','hex')),
   (267,'stranger share corrections',pg_catalog.decode('e19e3b283f8d670f636fbc389dfa1cc34197bfd996fc880825545cc7e26d89152edcdbc5181ea58627193a6cc0cf30bc','hex')),
-  (268,'replaced and suspended streams',pg_catalog.decode('03de27c126dc59dce6696352b92a0240e76c20fce5dcb8b664a55e2a16972f2e71bdb1e6a6ff041b7871b8e4ee916d9e','hex'));
+  (268,'replaced and suspended streams',pg_catalog.decode('03de27c126dc59dce6696352b92a0240e76c20fce5dcb8b664a55e2a16972f2e71bdb1e6a6ff041b7871b8e4ee916d9e','hex')),
+  (269,'suspended room occupants',pg_catalog.decode('8cd44dfa0f5560991f2619fce40667389517e7442f81f0ec358a4f4a330d9358eee29fd64721bc7a3a0c68028a467dd8','hex'));
 
 \set northstar_migration_ledger_manifest_is_loaded true

@@ -2657,6 +2657,13 @@ connected streams of the named local accounts with what a delivery has to know a
 availability, priority, Carbons, requested lists, joined rooms and, when asked for, the last
 presence. It returns neither queues nor tokens and changes nothing.
 
+[Migration `0269`](../migrations/0269_suspended_room_occupants.sql) adds the runtime definer
+`northstar_cluster_muc_occupancy_adopt_suspended`. It makes one node the owner of every local
+suspended occupancy whose stream can still be resumed, renews the lease, and returns how many
+there are. It is for a process that owns every client session, at its start. It changes no other
+occupancy, and returns NULL for an invalid node ID or a lease outside 15 to 600 seconds. Other
+grants do not change.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

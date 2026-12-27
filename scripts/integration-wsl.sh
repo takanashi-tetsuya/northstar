@@ -394,6 +394,28 @@ if [[ "${XMPP_TEST_ONLY_SASL:-false}" != "true" && "${XMPP_TEST_ONLY_ATOMIC_REGI
   XMPP_TEST_PUBLIC_URL="$integration_public_url" \
   python3 scripts/message-family-restart-wsl.py verify
 
+  # A normal restart while the clients of a room are away.
+  XMPP_TEST_HOST=127.0.0.1 \
+  XMPP_TEST_HTTP_PORT="$test_http_port" \
+  XMPP_TEST_WEB_ADMIN_PORT="$test_web_admin_port" \
+  XMPP_TEST_CLIENT_PORT="$test_client_port" \
+  XMPP_TEST_XMPPS_PORT="$test_xmpps_port" \
+  XMPP_TEST_DOMAIN=localhost \
+  XMPP_TEST_PUBLIC_URL="$integration_public_url" \
+  python3 scripts/room-restart-wsl.py prepare "$runtime_dir/room-restart.json"
+  kill "$server_pid"
+  wait "$server_pid" 2>/dev/null || true
+  server_pid=""
+  start_server
+  XMPP_TEST_HOST=127.0.0.1 \
+  XMPP_TEST_HTTP_PORT="$test_http_port" \
+  XMPP_TEST_WEB_ADMIN_PORT="$test_web_admin_port" \
+  XMPP_TEST_CLIENT_PORT="$test_client_port" \
+  XMPP_TEST_XMPPS_PORT="$test_xmpps_port" \
+  XMPP_TEST_DOMAIN=localhost \
+  XMPP_TEST_PUBLIC_URL="$integration_public_url" \
+  python3 scripts/room-restart-wsl.py verify "$runtime_dir/room-restart.json"
+
   # The script kills the server while its clients are connected.
   XMPP_TEST_HOST=127.0.0.1 \
   XMPP_TEST_HTTP_PORT="$test_http_port" \

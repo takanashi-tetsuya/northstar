@@ -10804,6 +10804,38 @@ PSQL
 [[ "$sm_resource_queue_walk_ok" == 't' ]] \
   || fail "0268 runtime suspended resource queue calls failed: $sm_resource_queue_walk_ok"
 
+# Migration 0269 (suspended room occupants): one pinned runtime definer.
+adopt_suspended_ok=$(control_psql --dbname="$database_name" \
+  --tuples-only --no-align <<'PSQL'
+SELECT COALESCE(pg_catalog.bool_and(
+         routine.prosecdef
+     AND pg_catalog.pg_get_userbyid(routine.proowner)='northstar_migrator'
+     AND routine.proconfig=ARRAY['search_path=pg_catalog, public, pg_temp']::pg_catalog.text[]
+     AND (SELECT pg_catalog.bool_and(
+                   pg_catalog.has_function_privilege(other.name,routine.oid,'EXECUTE')
+                   = (other.name='northstar_runtime'))
+            FROM pg_catalog.unnest(ARRAY[
+                   'northstar_runtime','northstar_storage','northstar_commands','northstar_auth','northstar_backup'
+                 ]::pg_catalog.text[]) AS other(name))),FALSE)
+  FROM pg_catalog.pg_proc routine
+ WHERE routine.oid=pg_catalog.to_regprocedure(
+         'public.northstar_cluster_muc_occupancy_adopt_suspended(text,integer)');
+PSQL
+)
+[[ "$adopt_suspended_ok" == 't' ]] \
+  || fail '0269 takeover of suspended room occupants is not an exact runtime-only definer'
+adopt_suspended_walk_ok=$(psql_as "$runtime_role" "$runtime_password" \
+  --quiet --tuples-only --no-align <<'PSQL'
+BEGIN;
+SELECT public.northstar_cluster_muc_occupancy_adopt_suspended('ci-node',90)>=0
+   AND public.northstar_cluster_muc_occupancy_adopt_suspended('ci node',90) IS NULL
+   AND public.northstar_cluster_muc_occupancy_adopt_suspended('ci-node',0) IS NULL;
+ROLLBACK;
+PSQL
+)
+[[ "$adopt_suspended_walk_ok" == 't' ]] \
+  || fail "0269 the runtime could not take over suspended room occupants: $adopt_suspended_walk_ok"
+
 # Migration 0255 (administrator password reset): one pinned runtime definer
 # that acts only with the administrator's own live API session bearer.
 admin_password_reset_acl_failures=$(control_psql --dbname="$database_name" \

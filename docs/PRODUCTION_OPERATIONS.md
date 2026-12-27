@@ -2230,6 +2230,13 @@ rest was dropped without a trace. A stranger on another server cannot cause
 that: what they send is refused once a quarter of these limits is used. Only `northstar_runtime` gets the two new functions, and nodes can be
 upgraded one by one.
 
+[Migration `0269`](../migrations/0269_suspended_room_occupants.sql) lets a server
+without a cluster take over, when it starts, the room occupants whose clients
+were away during the restart and can still resume their streams. Rooms keep
+sending to them. The log then says `took over the room occupants of the previous
+server process`. Only `northstar_runtime` gets the new function; reconcile exact
+grants before the new server starts, because it does not start without it.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

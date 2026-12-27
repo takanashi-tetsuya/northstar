@@ -567,6 +567,9 @@ and Docker artifacts and their provenance. They do not repeat source CI.
   which replaces two functions and adds `northstar_sm_queue_append_resource` and
   `northstar_sm_account_streams` for the runtime role; reconcile exact grants
   right after it. Nodes can be upgraded one by one.
+- [ ] Apply [migration `0269`](../migrations/0269_suspended_room_occupants.sql),
+  which adds `northstar_cluster_muc_occupancy_adopt_suspended` for the runtime
+  role; reconcile exact grants right after it.
 - [ ] Apply [migration `0255`](../migrations/0255_admin_password_reset.sql),
   which adds the password reset by an administrator; reconcile exact grants
   right after it. Nodes can be upgraded one by one.

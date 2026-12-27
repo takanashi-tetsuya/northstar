@@ -22,8 +22,8 @@ fixture = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
 spec.loader.exec_module(fixture)
 
-SENDER = "restart_sender"
-AWAY = "restart_away"
+SENDER = "room_restart_sender"
+AWAY = "room_restart_away"
 PASSWORD = "room-restart-password-123"
 ROOM = f"room-restart@conference.{fixture.DOMAIN}"
 MISSED = ("missed while away 1", "missed while away 2")
@@ -54,7 +54,7 @@ def prepare(state: pathlib.Path) -> None:
     fixture.wait_ready()
     for username in (SENDER, AWAY):
         status, result = fixture.register_account(username, PASSWORD)
-        fixture.check(status == 201, f"restart fixture registration failed: {status} {result}")
+        fixture.check(status == 201, f"room restart fixture registration failed: {status} {result}")
     sender, sender_id = connect(SENDER)
     join(sender, "Sender")
     sender.send(

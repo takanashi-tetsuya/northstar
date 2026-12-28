@@ -176,6 +176,13 @@ def wait_for_personal_tombstone(
     return admission_id, completed_at, float(grace)
 
 
+def online(username: str, resource: str):
+    """A client that the server counts as available, so that it gets presence for its account."""
+    client = helpers.XmppWebSocket(username, PASSWORD, resource)
+    client.receive_until(f"from='{username}@{helpers.DOMAIN}/{resource}'")
+    return client
+
+
 def recipient_ordering_barrier(
     sender,
     recipient,
@@ -252,7 +259,7 @@ def prepare() -> None:
     register(bob_name)
     token = login_token(alice_name)
     alice = helpers.XmppWebSocket(alice_name, PASSWORD, "pow-wire-alice")
-    bob = helpers.XmppWebSocket(bob_name, PASSWORD, "pow-wire-bob")
+    bob = online(bob_name, "pow-wire-bob")
     alice_jid = f"{alice_name}@{helpers.DOMAIN}"
     bob_jid = f"{bob_name}@{helpers.DOMAIN}"
 
@@ -374,7 +381,7 @@ def prepare() -> None:
         == "0",
         "no-permanent-store message leaked into MAM",
     )
-    bob = helpers.XmppWebSocket(bob_name, PASSWORD, "pow-wire-bob-temporary")
+    bob = online(bob_name, "pow-wire-bob-temporary")
     bob.receive_until(temporary_marker)
     ordering_barrier(bob, f"temporary-delivery-barrier-{run_id}")
     temporary_tombstone_id, temporary_completed_at, grace = wait_for_personal_tombstone(
@@ -555,7 +562,7 @@ def verify() -> None:
     helpers.wait_ready()
     state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
     alice = helpers.XmppWebSocket(state["alice"], PASSWORD, "pow-wire-alice-restart")
-    bob = helpers.XmppWebSocket(state["bob"], PASSWORD, "pow-wire-bob-restart")
+    bob = online(state["bob"], "pow-wire-bob-restart")
 
     alice.send_with_pow_proof(state["accepted_stanza"], state["accepted_proof"])
     recipient_ordering_barrier(

@@ -38,6 +38,23 @@ pub fn session_entries_for_in(
     }
 }
 
+/// Visits the routable sessions of an account without copying them. `visit` must not use
+/// the session table.
+fn visit_account_sessions_in(
+    sessions: &DashMap<String, OnlineSession>,
+    bare: &str,
+    mut visit: impl FnMut(&String, &OnlineSession),
+) {
+    let Some(SessionLookup::Bare(bare)) = session_lookup(bare) else {
+        return;
+    };
+    for entry in sessions {
+        if bare_jid(entry.key()) == bare.as_str() && entry.routable.load(Ordering::Acquire) {
+            visit(entry.key(), entry.value());
+        }
+    }
+}
+
 pub fn try_send_to_entries_in(sessions: &DashMap<String, OnlineSession>, jid: &str, stanza: &str) {
     for (_, session) in session_entries_for_in(sessions, jid) {
         let _ = session.sender.try_send(stanza.to_owned());
@@ -143,5 +160,9 @@ impl LocalSessionTable {
 
     pub fn session_entries_for(&self, jid: &str) -> Vec<(String, OnlineSession)> {
         session_entries_for_in(&self.0, jid)
+    }
+
+    pub fn visit_account_sessions(&self, bare: &str, visit: impl FnMut(&String, &OnlineSession)) {
+        visit_account_sessions_in(&self.0, bare, visit);
     }
 }

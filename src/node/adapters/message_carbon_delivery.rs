@@ -3,13 +3,14 @@
 use crate::node::{OnlineSession, ServerNode};
 use anyhow::Result;
 use northstar_message_application::message_carbons::{
-    CarbonDeliveryPort, CarbonExclusion, CarbonExclusions, CarbonFanout, Direction,
+    CarbonAudience, CarbonDeliveryPort, CarbonExclusion, CarbonExclusions, CarbonFanout, Direction,
 };
 use northstar_message_application::messaging::ExactMessageRoute;
 use northstar_message_xmpp::ports::MessageHost;
 use northstar_roster_application::privacy::PrivacyStanzaKind;
 use northstar_stream::away_streams::{AwayQuery, AwayStreams};
 use northstar_xmpp_types::jid::CanonicalJid;
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use uuid::Uuid;
 
@@ -23,6 +24,31 @@ impl CarbonDeliveryPort for ServerNode {
 
     fn sessions(&self, bare: &str) -> Vec<(String, Self::Session)> {
         self.session.live().sessions().session_entries_for(bare)
+    }
+
+    fn audience(&self, bare: &str) -> CarbonAudience<Self::Session> {
+        let mut audience = CarbonAudience {
+            connections: Vec::new(),
+            sessions: Vec::new(),
+        };
+        let table = self.session.live().sessions();
+        table.visit_account_sessions(bare, |jid, session| {
+            let connection = (jid.clone(), session.connection_id);
+            audience.connections.push(connection);
+            if self.carbon_enabled(session) {
+                audience.sessions.push((jid.clone(), session.clone()));
+            }
+        });
+        audience
+    }
+
+    fn connection_ids(&self, bare: &str) -> HashSet<Uuid> {
+        let mut ids = HashSet::new();
+        let table = self.session.live().sessions();
+        table.visit_account_sessions(bare, |_, session| {
+            ids.insert(session.connection_id);
+        });
+        ids
     }
 
     fn carbon_enabled(&self, session: &Self::Session) -> bool {

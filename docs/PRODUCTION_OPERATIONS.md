@@ -2237,6 +2237,10 @@ sending to them. The log then says `took over the room occupants of the previous
 server process`. Only `northstar_runtime` gets the new function; reconcile exact
 grants before the new server starts, because it does not start without it.
 
+[Migration `0270`](../migrations/0270_account_streams_lookup.sql) makes messages to
+an account with very many connections cheaper. Grants do not change, and nodes
+can be upgraded one by one.
+
 The runtime sends API session bearers to PostgreSQL as statement parameters
 (migrations `0236`–`0238`). PostgreSQL does not log parameters unless statement
 logging is on, but `log_min_duration_statement`,

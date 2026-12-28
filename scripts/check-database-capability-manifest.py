@@ -159,6 +159,7 @@ MIGRATIONS = {
     "0263": ROOT / "migrations/0263_mix_peer_controls.sql",
     "0266": ROOT / "migrations/0266_stranger_shares.sql",
     "0268": ROOT / "migrations/0268_replaced_and_suspended_streams.sql",
+    "0270": ROOT / "migrations/0270_account_streams_lookup.sql",
     "0269": ROOT / "migrations/0269_suspended_room_occupants.sql",
     "0267": ROOT / "migrations/0267_stranger_share_corrections.sql",
     "0189": ROOT / "migrations/0189_admin_service_message_claim_purge_index.sql",
@@ -169,6 +170,10 @@ MIGRATIONS = {
 # well as every newly introduced capability, while the canonical manifest keeps
 # ownership attributed to the migration that first introduced the identity.
 RESECURED_BY_MIGRATION = {
+    # Migration 0270 finds the streams of an account by hash.
+    "0270": {
+        "northstar_sm_account_streams(text[],uuid[],bool)",
+    },
     # Migration 0268 adds the scope of a replaced stream to its teardown, and
     # ends a suspended stream whose queue is full.
     "0268": {

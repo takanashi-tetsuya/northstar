@@ -5,7 +5,7 @@ use crate::messaging::ExactMessageRoute;
 use anyhow::Result;
 use futures::{stream::FuturesUnordered, StreamExt};
 use northstar_xep_0016::PrivacyStanzaKind;
-use std::{future::Future, pin::Pin, time::Duration};
+use std::{collections::HashSet, future::Future, pin::Pin, time::Duration};
 use uuid::Uuid;
 
 mod policy;
@@ -31,11 +31,40 @@ struct Summary {
 
 type AttemptFuture<'a> = Pin<Box<dyn Future<Output = Attempt> + Send + 'a>>;
 
+pub struct CarbonAudience<S> {
+    pub connections: Vec<(String, Uuid)>,
+    pub sessions: Vec<(String, S)>,
+}
+
 pub trait CarbonDeliveryPort {
     type Session: Send + Sync;
 
     fn enabled(&self) -> bool;
     fn sessions(&self, bare: &str) -> Vec<(String, Self::Session)>;
+
+    /// All local connections of the account, and the sessions among them that want Carbons.
+    /// An account can have very many connections, and this is asked for each message.
+    fn audience(&self, bare: &str) -> CarbonAudience<Self::Session> {
+        let mut sessions = self.sessions(bare);
+        let connections = sessions
+            .iter()
+            .filter_map(|(jid, session)| {
+                let route = self.local_route(jid, session)?;
+                Some((jid.clone(), route.connection_id))
+            })
+            .collect();
+        sessions.retain(|(_, session)| self.carbon_enabled(session));
+        CarbonAudience {
+            connections,
+            sessions,
+        }
+    }
+
+    /// The local connections of the account now.
+    fn connection_ids(&self, bare: &str) -> HashSet<Uuid> {
+        let audience = self.audience(bare);
+        audience.connections.into_iter().map(|(_, id)| id).collect()
+    }
     fn carbon_enabled(&self, session: &Self::Session) -> bool;
     fn in_muc_scope(&self, session: &Self::Session, room: &str, nick: &str) -> bool;
     fn wrap(&self, direction: Direction, from: &str, to: &str, forwarded: &str) -> Option<String>;
@@ -487,29 +516,17 @@ impl<S: Send + Sync> PreparedCarbonFanout<'_, S> {
         .await;
         port.route_captured_remote(request, &self.routes).await;
         // A connection that has ended meanwhile may have left a suspended stream.
-        let present = local_connections(port, &port.sessions(request.bare));
+        let delivered: HashSet<_> = delivered.into_iter().collect();
+        let present = port.connection_ids(request.bare);
         let connections: Vec<_> = self
             .connections
             .into_iter()
-            .filter(|connection| delivered.contains(&connection.0) || present.contains(connection))
+            .filter(|(jid, id)| present.contains(id) || delivered.contains(jid))
             .map(|(_, id)| id)
             .chain(self.routes.iter().map(|route| route.connection_id))
             .collect();
         port.deliver_away(request, &self.peer, &connections).await;
     }
-}
-
-fn local_connections<P: CarbonDeliveryPort>(
-    port: &P,
-    sessions: &[(String, P::Session)],
-) -> Vec<(String, Uuid)> {
-    sessions
-        .iter()
-        .filter_map(|(jid, session)| {
-            let route = port.local_route(jid, session)?;
-            Some((jid.clone(), route.connection_id))
-        })
-        .collect()
 }
 
 async fn capture_carbons<'a, P: CarbonDeliveryPort + Sync>(
@@ -531,8 +548,10 @@ async fn capture_carbons<'a, P: CarbonDeliveryPort + Sync>(
         tracing::warn!(%bare, direction = direction.as_str(), "suppressed a Carbon whose forwarded peer was not a canonical JID");
         return None;
     };
-    let sessions = port.sessions(bare);
-    let connections = local_connections(port, &sessions);
+    let CarbonAudience {
+        connections,
+        sessions,
+    } = port.audience(bare);
     let sessions = sessions
         .into_iter()
         .filter_map(|(jid, session)| {
@@ -546,8 +565,7 @@ async fn capture_carbons<'a, P: CarbonDeliveryPort + Sync>(
                         _ => true,
                     }
             });
-            (port.carbon_enabled(&session)
-                && same_account
+            (same_account
                 && !exclusions.excludes(&jid, route.as_ref())
                 && muc_scope.is_none_or(|(room, nick)| port.in_muc_scope(&session, room, nick)))
             .then_some((jid, session, route))

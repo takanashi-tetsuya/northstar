@@ -2664,6 +2664,10 @@ there are. It is for a process that owns every client session, at its start. It 
 occupancy, and returns NULL for an invalid node ID or a lease outside 15 to 600 seconds. Other
 grants do not change.
 
+[Migration `0270`](../migrations/0270_account_streams_lookup.sql) replaces the body of
+`northstar_sm_account_streams`, which now matches the known connections by hash. Its answer,
+signature and grants do not change.
+
 The [authentication authority design](architecture/auth-authority.zh-TW.md) lists every
 capability that issues or changes authentication material and decides, for each, whether
 it moves to a separate `northstar_auth` login, stays with the runtime, or must consume a

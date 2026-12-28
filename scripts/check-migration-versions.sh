@@ -4776,6 +4776,27 @@ if [ "$(grep -c '^CREATE ' "$suspended_occupants_migration")" -ne 1 ] \
 fi
 echo "migration 0269 keeps suspended room occupants over a restart"
 
+# Migration 0270 replaces one function of 0268 and adds nothing.
+streams_lookup_migration="migrations/0270_account_streams_lookup.sql"
+for required_fragment in \
+    'CREATE OR REPLACE FUNCTION northstar_sm_account_streams(' \
+    'AND NOT EXISTS (SELECT 1 FROM pg_catalog.unnest(known_connections) AS known(id)' \
+    'WHERE known.id = stream.connection_id)' \
+    "'ALTER FUNCTION %I.%s SECURITY DEFINER SET search_path TO pg_catalog, %I, pg_temp'" \
+    "'REVOKE ALL ON FUNCTION %I.%s FROM PUBLIC'"
+do
+    if ! grep -Fq -- "$required_fragment" "$streams_lookup_migration"; then
+        echo "migration 0270 is missing: $required_fragment" >&2
+        exit 1
+    fi
+done
+if [ "$(grep -c '^CREATE ' "$streams_lookup_migration")" -ne 1 ] \
+    || grep -Eiq '^[[:space:]]*(GRANT|DROP|ALTER[[:space:]]+TABLE)\b' "$streams_lookup_migration"; then
+    echo "migration 0270 must only replace the stream lookup of 0268" >&2
+    exit 1
+fi
+echo "migration 0270 finds the streams of an account by hash"
+
 # Versions 0001-0013 form the published 0.1.0 baseline that predates the 0.2.0
 # development line. They are immutable: SQLx will reject changed content in an
 # existing database, and this repository-side manifest catches the same mistake

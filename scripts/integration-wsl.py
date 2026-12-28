@@ -5189,7 +5189,11 @@ def run() -> None:
     except (TimeoutError, socket.timeout):
         pass
     alice.send("<presence xmlns='jabber:client'><priority>10</priority></presence>")
+    # The streams are independent. Wait until the server has applied Alice's
+    # higher priority, or Bob's message can be routed before it.
+    alice.receive_until("<priority>10</priority>")
     alice_carbon.send("<presence xmlns='jabber:client'><priority>1</priority></presence>")
+    alice.receive_until("<priority>1</priority>")
     bob.send_with_pow(
         f"<message xmlns='jabber:client' to='{ALICE}@{DOMAIN}' type='chat' id='priority-route'>"
         "<body>highest priority resource</body></message>",

@@ -102,6 +102,8 @@ server starts. Relay readiness does not depend on a server target, avoiding a
 dependency cycle at this barrier. Federation waits for both servers in every
 pair to be ready before protocol activity, then for all pairs to finish the
 four transport-boundary probe groups before registration and password work.
+All pairs also create their accounts before any pair starts its protocol
+workload, so that registration does not compete with running workloads.
 Those probes keep their original order, assertions and cross-pair concurrency;
 the waiting Python process holds no authentication slot. Its phase record is
 bound to the round, nonce, pair and actual PID, whose ancestry must reach the

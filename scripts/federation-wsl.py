@@ -1097,6 +1097,12 @@ def initialize_clients():
     fixture.wait_ready()
     register(BOB)
 
+    # Every pair creates its accounts before a faster pair starts its protocol
+    # workload. Otherwise the last registrations compete with up to 49 running
+    # workloads for the processors, and miss their strict I/O deadline on a
+    # slow runner. No authentication slot is held while waiting.
+    stress_phases.wait_for_fixture_phase("accounts")
+
     # Finish registration before creating either long-lived client. Admit the
     # two connections together so Alice cannot spend the server's 300-second
     # idle window waiting behind other pairs before Bob can connect.

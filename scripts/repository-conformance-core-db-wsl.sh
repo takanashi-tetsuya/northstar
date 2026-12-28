@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Repository conformance database suite, core partition: the abuse, auth, message, operations and pubsub
+# Repository conformance database suite, core partition: the abuse, auth, message and operations
 # tests listed in repository-conformance-db-wsl.sh, each in its own isolated
 # schema and role.
 set -euo pipefail

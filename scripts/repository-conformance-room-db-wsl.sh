@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Repository conformance database suite, room partition: the room, roster, session, archive and time_codec
+# Repository conformance database suite, room partition: the room
 # tests listed in repository-conformance-db-wsl.sh, each in its own isolated
 # schema and role.
 set -euo pipefail

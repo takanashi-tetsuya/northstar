@@ -51,6 +51,8 @@ case "$shard" in
       'retention|Retention database|480|retention-db-wsl.sh'
       'stream-management|Stream Management database|600|sm-db-wsl.sh'
       's2s|S2S database|600|s2s-db-wsl.sh'
+      'repository-conformance-pubsub|Repository conformance pubsub database|600|repository-conformance-pubsub-db-wsl.sh'
+      'repository-conformance-session|Repository conformance session database|600|repository-conformance-session-db-wsl.sh'
     )
     ;;
   collaboration-storage)

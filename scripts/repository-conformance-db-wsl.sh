@@ -264,21 +264,23 @@ conformance_tests=(
   time_codec::northstar_time_and_chrono_store_and_read_identical_postgres_timestamps_and_dates
 )
 
-# CI runs the list as two partitions so that neither outgrows its suite
-# deadline: `room` (room, roster, session, archive and time_codec tests) and
-# `core` (everything else). `all`, the default, runs the whole list locally.
+# CI runs the list as four partitions so that none outgrows its suite
+# deadline on a slow runner: `pubsub`, `room`, `session` (session, roster,
+# archive and time_codec tests) and `core` (everything else). `all`, the
+# default, runs the whole list locally.
 partition="${NORTHSTAR_REPOSITORY_CONFORMANCE_PARTITION:-all}"
 case "$partition" in
-  all|core|room) ;;
+  all|core|pubsub|room|session) ;;
   *)
-    echo "NORTHSTAR_REPOSITORY_CONFORMANCE_PARTITION must be all, core or room" >&2
+    echo "NORTHSTAR_REPOSITORY_CONFORMANCE_PARTITION must be all, core, pubsub, room or session" >&2
     exit 2
     ;;
 esac
 selected_tests=()
 for test_name in "${conformance_tests[@]}"; do
   case "${test_name%%::*}" in
-    room|roster|session|archive|time_codec) test_partition=room ;;
+    pubsub|room) test_partition="${test_name%%::*}" ;;
+    roster|session|archive|time_codec) test_partition=session ;;
     *) test_partition=core ;;
   esac
   if [[ "$partition" == all || "$partition" == "$test_partition" ]]; then

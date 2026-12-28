@@ -36,6 +36,8 @@ const expectedManifestEntries = [
   ['retention', 'Retention database', 480, 'retention-db-wsl.sh'],
   ['stream-management', 'Stream Management database', 600, 'sm-db-wsl.sh'],
   ['s2s', 'S2S database', 600, 's2s-db-wsl.sh'],
+  ['repository-conformance-pubsub', 'Repository conformance pubsub database', 600, 'repository-conformance-pubsub-db-wsl.sh'],
+  ['repository-conformance-session', 'Repository conformance session database', 600, 'repository-conformance-session-db-wsl.sh'],
   ['roster-service', 'Roster service database', 480, 'roster-service-db-wsl.sh'],
   ['muc', 'MUC database', 600, 'muc-db-wsl.sh'],
   ['pie', 'PIE database', 480, 'pie-db-wsl.sh'],

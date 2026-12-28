@@ -125,7 +125,7 @@ if sys.argv[5] == "prepared":
             })
 
     def test_transport_rejects_out_of_order_and_wrong_release_identity(self):
-        for phase in ("live", "transport"):
+        for phase in ("live", "transport", "accounts"):
             with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, "previous fixture phase"):
                 phases.worker(self.directory, self.nonce, 1, phase, 1, 1)
             self.assertFalse((self.directory / f"{phase}-1.json").exists())
@@ -317,7 +317,8 @@ finally:
         self.assertIn('pairs="50"', driver)
         self.assertLess(driver.index('"fixture-preparation-release-r$round"'), driver.index('"all-pair-live-release-r$round"'))
         self.assertLess(driver.index('"all-pair-live-release-r$round"'), driver.index('"federation-transport-release-r$round"'))
-        self.assertLess(driver.index('"federation-transport-release-r$round"'), driver.index('if ! await_mix_federation_setup_barrier'))
+        self.assertLess(driver.index('"federation-transport-release-r$round"'), driver.index('"federation-accounts-release-r$round"'))
+        self.assertLess(driver.index('"federation-accounts-release-r$round"'), driver.index('if ! await_mix_federation_setup_barrier'))
 
     def test_all_pair_relays_prepare_without_server_targets(self):
         relays = []
@@ -485,6 +486,7 @@ class AuthenticationTests(unittest.TestCase):
         domain = [None]
         clients = []
         registrations = []
+        barriers = []
 
         @contextmanager
         def lane():
@@ -517,11 +519,19 @@ class AuthenticationTests(unittest.TestCase):
             self.assertTrue(active[0])
             self.assertEqual(domain[0], "localhost")
 
+        def accounts_barrier(phase):
+            self.assertEqual(phase, "accounts")
+            self.assertFalse(active[0], "a pair must not wait for the others while it holds a lane")
+            self.assertEqual(registrations, [federation.ALICE, federation.BOB])
+            self.assertEqual(clients, [], "no client may idle at the barrier")
+            barriers.append(phase)
+
         with ExitStack() as stack:
             for target, name, value in (
                 (federation, "endpoint", lambda http, tcp, host: domain.__setitem__(0, host)),
                 (federation, "required_test_port", lambda name: 12345),
                 (federation, "verify_c2s_authenticated_limits", limits),
+                (federation.stress_phases, "wait_for_fixture_phase", accounts_barrier),
                 (federation.fixture, "wait_ready", lambda: None),
                 (federation.fixture, "register_account", exchange),
                 (federation.fixture, "XmppWebSocket", exchange),
@@ -534,6 +544,7 @@ class AuthenticationTests(unittest.TestCase):
                     federation.initialize_clients()
             else:
                 self.assertEqual(federation.initialize_clients(), tuple(clients))
+        self.assertEqual(barriers, ["accounts"])
         self.assertFalse(active[0])
         return clock[0], clients
 

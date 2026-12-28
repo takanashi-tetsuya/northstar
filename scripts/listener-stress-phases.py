@@ -17,7 +17,7 @@ import sys
 import time
 
 
-PHASES = ("prepared", "live", "transport")
+PHASES = ("prepared", "live", "transport", "accounts")
 POLL_SECONDS = 0.025
 
 
@@ -174,7 +174,7 @@ def require_startup_permission(directory: Path, config: dict, pair: int) -> None
 
 
 def require_previous_release(directory: Path, config: dict, phase: str) -> None:
-    previous = {"live": "prepared", "transport": "live"}.get(phase)
+    previous = {"live": "prepared", "transport": "live", "accounts": "transport"}.get(phase)
     if previous is None:
         return
     try:

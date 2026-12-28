@@ -281,4 +281,5 @@ INSERT INTO pg_temp.northstar_migration_ledger_manifest(
   (268,'replaced and suspended streams',pg_catalog.decode('03de27c126dc59dce6696352b92a0240e76c20fce5dcb8b664a55e2a16972f2e71bdb1e6a6ff041b7871b8e4ee916d9e','hex')),
   (269,'suspended room occupants',pg_catalog.decode('8cd44dfa0f5560991f2619fce40667389517e7442f81f0ec358a4f4a330d9358eee29fd64721bc7a3a0c68028a467dd8','hex')),
   (270,'account streams lookup',pg_catalog.decode('dfce30d7e5b346cfafe0f6c1780553c258691a83258b25b70e53e48575f97c1f1b2ef384c1a5e42f1414793d9b3533e5','hex'));
+
 \set northstar_migration_ledger_manifest_is_loaded true

@@ -370,6 +370,35 @@ fn error_stanzas_are_never_answered_with_errors() {
         .is_some_and(|reply| reply.contains("<forbidden")));
 }
 
+#[tokio::test]
+async fn an_error_waits_behind_what_is_queued_for_the_same_domain() {
+    let host = TestHost::new(16, dns_server(|_, _| DnsAnswer::Silence).await);
+    let request = "<message xmlns='jabber:server' type='groupchat' id='m1' from='room@conference.remote.test/a' to='local@local.test/gone'/>";
+    let error = |name: &str| format!("<{name} type='error' id='m1'/>");
+    let send =
+        |domain, reply| super::session::reply_unless_queued(host.as_ref(), domain, request, reply);
+    let peer = "conference.remote.test";
+
+    // Nothing waits: the error leaves at once.
+    assert_eq!(send(peer, error("message")).await, Some(error("message")));
+
+    let earlier =
+        northstar_federation_core::FederationAdmission::unstamped(peer, "<message/>".to_owned());
+    host.outbox.queued.lock().unwrap().push(earlier);
+    for name in ["message", "presence"] {
+        assert_eq!(send(peer, error(name)).await, None);
+        let queued = host.outbox.queued.lock().unwrap().last().unwrap().clone();
+        assert_eq!(queued.target_domain, peer);
+        assert_eq!(queued.stanza, error(name));
+    }
+    // IQ answers, other replies and other domains do not wait.
+    for reply in [error("iq"), "<presence type='unsubscribed'/>".to_owned()] {
+        assert_eq!(send(peer, reply.clone()).await, Some(reply));
+    }
+    assert!(send("other.test", error("message")).await.is_some());
+    assert_eq!(host.outbox.queued.lock().unwrap().len(), 3);
+}
+
 #[test]
 fn bidi_request_requires_the_negotiation_namespace() {
     assert_eq!(

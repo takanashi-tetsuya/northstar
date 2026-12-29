@@ -157,6 +157,9 @@ operators. This list contains all of them.
   interrupted connection the other server sends a message again if it did not
   learn that it arrived, and the room took it for a new one unless the client
   of the sender had given it an `origin-id`.
+- Keep a room message that waited for an interrupted connection to another
+  server when its sender has gone offline meanwhile. The answer that the sender
+  is gone passed the waiting message, and the room then refused it.
 - Keep the messages of a room for a client that is away while the server
   restarts. When the client resumed its session, it was in the room again but
   never got what had been said in between. The messages were only in the

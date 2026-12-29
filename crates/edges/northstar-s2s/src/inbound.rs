@@ -51,7 +51,7 @@ pub use self::negotiation::{
     authenticated_s2s_sender, hosted_s2s_domain, locally_hosted_identity_domain, same_s2s_domain,
 };
 use self::session::drive_authenticated_inbound;
-pub use self::session::{reply_within_peer_limit, serve, serve_s2s_tls};
+pub use self::session::{reply_unless_queued, reply_within_peer_limit, serve, serve_s2s_tls};
 
 #[cfg(test)]
 use self::dispatch::{

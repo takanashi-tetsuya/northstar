@@ -598,9 +598,10 @@ pub async fn drive_authenticated_inbound_inner<H: S2sHost>(
                     sm.handled(&frame);
                     match routed {
                         InboundFederationRoute::Reply(Some(reply)) if !scope.bidi => {
-                            admit_unidirectional_reply(state.as_ref(), &scope.remote, &frame, reply).await;
+                            admit_reply(state.as_ref(), &scope.remote, &frame, reply).await;
                         }
                         InboundFederationRoute::Reply(Some(reply)) => {
+                            let Some(reply) = reply_unless_queued(state.as_ref(), &scope.remote, &frame, reply).await else { continue; };
                             if let Some(reply) = reply_within_peer_limit(&reply, &frame, peer_limits.max_bytes)? {
                                 sm.track(None, &reply)?;
                                 write_xml(&mut current.stream, &reply).await?;
@@ -714,18 +715,52 @@ pub fn reply_within_peer_limit(
     }
 }
 
+/// Returns `reply` when it may be written to the bidirectional stream now.
+///
+/// RFC 6120 section 10.1 keeps the order of what one entity sends another. An
+/// error for a message or a presence must therefore not pass stanzas that
+/// still wait in the outbox for the same domain, as they do after an outage:
+/// a room removes the occupant such an error names, and then refuses what the
+/// occupant had said before. The error waits behind them instead. An IQ
+/// answer is matched by its identifier, so its order does not matter.
+pub async fn reply_unless_queued<H: S2sHost>(
+    state: &H,
+    peer_domain: &str,
+    request: &str,
+    reply: String,
+) -> Option<String> {
+    if !is_ordered_error(&reply) {
+        return Some(reply);
+    }
+    // An unreadable queue counts as one that holds something: losing an error
+    // costs less than losing the messages it would pass.
+    let head = state
+        .s2s_outbox_dispatch_service()
+        .route_head(peer_domain)
+        .await;
+    if matches!(head, Ok(None)) {
+        return Some(reply);
+    }
+    admit_reply(state, peer_domain, request, reply).await;
+    None
+}
+
+fn is_ordered_error(raw: &str) -> bool {
+    Document::parse(raw).is_ok_and(|document| {
+        let root = document.root_element();
+        matches!(root.tag_name().name(), "message" | "presence")
+            && root.attribute("type") == Some("error")
+    })
+}
+
 /// RFC 6120 section 4.2 and XEP-0288: without bidirectional negotiation an
 /// inbound stream carries only the peer's stanzas, and a peer (Northstar's
 /// own outbound among them) may close it on any stanza from us. A reply
 /// therefore leaves through the durable outbox, on our own outbound stream,
 /// and never gains an archive identity. Peers trigger these rows, so they use
 /// the smaller reply budget and short lifetime of `for_peer_replies`.
-async fn admit_unidirectional_reply<H: S2sHost>(
-    state: &H,
-    peer_domain: &str,
-    request: &str,
-    reply: String,
-) {
+/// `reply_unless_queued` sends errors the same way on bidirectional streams.
+async fn admit_reply<H: S2sHost>(state: &H, peer_domain: &str, request: &str, reply: String) {
     if answers_an_error_with_an_error(request, &reply) {
         return;
     }

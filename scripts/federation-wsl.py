@@ -760,6 +760,77 @@ def verify_room_resend_is_admitted_once(alice, bob, room: str) -> None:
     print("Room admits a message that another server sends again only once")
 
 
+def verify_queued_room_message_outlives_its_sender(alice, bob, room: str) -> None:
+    """After an outage a message can still wait for its room while its sender has gone offline.
+    What the room sends to that person meanwhile is answered with an error, which must not
+    pass the message: the room removes the person at the error, and then refuses the message."""
+    schema, database = os.environ["FEDERATION_TEST_SCHEMA_B"], required_test_database("FEDERATION_TEST_DATABASE_B")
+    waiting, probe = "fed-muc-queued-message", "fed-muc-to-absent-occupant"
+
+    def message(identity: str, sender: int) -> str:
+        return (
+            f"<message xmlns='jabber:client' to='{room}' type='groupchat' id='{identity}'>"
+            + fixture.omemo2_envelope(
+                sender, [("alice_fed@localhost", [111]), ("bob_fed@remote.localhost", [777])], identity)
+            + "</message>"
+        )
+
+    def rows(condition: str) -> int:
+        return int(psql_schema(schema, database, f"SELECT count(*) FROM s2s_outbox WHERE {condition}"))
+
+    leaving = connect(BOB, "bob-federation-leaving", keepalive=(alice, bob))
+    leaving.send(
+        f"<presence xmlns='jabber:client' to='{room}/BobLeaving'><x xmlns='http://jabber.org/protocol/muc'/></presence>")
+    leaving.receive_until("code='110'", timeout=20)
+    alice.receive_until(f"from='{room}/BobLeaving'", timeout=20)
+    bob.receive_until(f"from='{room}/BobLeaving'", timeout=20)
+    # Hold the message in the queue as the retry delay after an outage does.
+    psql_schema(schema, database, f"""
+        CREATE FUNCTION fixture_hold_stanza() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF position('{waiting}' in NEW.stanza) > 0 THEN
+                NEW.lock_token := gen_random_uuid();
+                NEW.locked_until := NOW() + INTERVAL '90 seconds';
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER fixture_hold_stanza BEFORE INSERT ON s2s_outbox
+        FOR EACH ROW EXECUTE FUNCTION fixture_hold_stanza();
+    """)
+    try:
+        leaving.send(message(waiting, 777))
+        deadline = time.monotonic() + 20
+        while not rows(f"stanza LIKE '%{waiting}%'"):
+            fixture.check(time.monotonic() < deadline, "the message did not reach the queue")
+            time.sleep(0.05)
+        leaving.close()
+        # The room still counts the person: the leave waits behind the message.
+        while not rows("stanza LIKE '<presence%' AND stanza LIKE '%bob-federation-leaving%'"):
+            fixture.check(time.monotonic() < deadline, "the leave did not reach the queue")
+            time.sleep(0.05)
+        alice.send(message(probe, 111))
+        # The other resource gets its own copy over the same stream, so the server
+        # has seen both copies, or sees the second one at once.
+        bob.receive_until(probe, timeout=20)
+        deadline = time.monotonic() + 10
+        while not rows("stanza LIKE '<message%' AND stanza ~ 'type=.error.' AND stanza LIKE '%bob-federation-leaving%'"):
+            fixture.check(time.monotonic() < deadline, "an error to a room passed what its occupant had sent before")
+            time.sleep(0.05)
+    finally:
+        psql_schema(schema, database, f"""
+            DROP TRIGGER fixture_hold_stanza ON s2s_outbox;
+            DROP FUNCTION fixture_hold_stanza();
+            UPDATE s2s_outbox SET lock_token = NULL, locked_until = NULL, next_attempt_at = NOW()
+             WHERE stanza LIKE '%{waiting}%'""")
+    for client in (alice, bob):
+        arrived, _ = client.receive_until(waiting, timeout=60)
+        fixture.check(f"from='{room}/BobLeaving'" in arrived, f"the queued message was refused: {arrived}")
+        left, _ = client.receive_until(f"from='{room}/BobLeaving'", timeout=30)
+        fixture.check("type='unavailable'" in left, f"the leave did not follow the queued message: {left}")
+    print("Errors to a room do not pass what their occupant sent before")
+
+
 def verify_room_occupancy_outlives_streams(alice, bob) -> None:
     """Servers open and close S2S streams as they need them. A member from
     another server stays in a room until it leaves or its server says that it
@@ -1446,6 +1517,7 @@ def run(server_pids: tuple[int, ...] = ()) -> None:
     )
     bob.receive_until("fed-muc-remote-message", timeout=20)
     verify_room_resend_is_admitted_once(alice, bob, federated_room)
+    verify_queued_room_message_outlives_its_sender(alice, bob, federated_room)
 
     alice.send(
         f"<message xmlns='jabber:client' to='{federated_room}' type='normal' id='fed-muc-invite'>"

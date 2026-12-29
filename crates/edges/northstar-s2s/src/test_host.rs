@@ -201,6 +201,8 @@ fn tls_context() -> TlsContext {
 #[derive(Clone, Default)]
 pub struct TestOutbox {
     pub failures: Arc<Mutex<Vec<(String, bool)>>>,
+    /// What waits for a peer, oldest first.
+    pub queued: Arc<Mutex<Vec<FederationAdmission>>>,
 }
 
 impl S2sOutboxDispatchRepository for TestOutbox {
@@ -248,8 +250,21 @@ impl S2sOutboxDispatchRepository for TestOutbox {
     ) -> anyhow::Result<Vec<S2sOutboxItem>> {
         Ok(Vec::new())
     }
-    async fn route_head(&self, _: &str) -> anyhow::Result<Option<RouteRecoveryHead>> {
-        Ok(None)
+    async fn route_head(&self, domain: &str) -> anyhow::Result<Option<RouteRecoveryHead>> {
+        Ok(self
+            .queued
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|admission| admission.target_domain == domain)
+            .map(|admission| RouteRecoveryHead {
+                id: Uuid::nil(),
+                target_domain: domain.to_owned(),
+                stanza: admission.stanza.clone(),
+                attempt_count: 1,
+                retry_due: false,
+                claim_in_flight: false,
+            }))
     }
     async fn wake_route_head(&self, _: Uuid, _: &str, _: i32) -> anyhow::Result<bool> {
         Ok(false)
@@ -268,10 +283,23 @@ impl SmOutboxRepository for TestOutbox {
 impl FederationOutboxRepository for TestOutbox {
     async fn enqueue<'a>(
         &'a self,
-        _: &'a FederationAdmission,
+        admission: &'a FederationAdmission,
         _: S2sOutboxPolicy,
     ) -> anyhow::Result<()> {
+        self.queued.lock().unwrap().push(admission.clone());
         Ok(())
+    }
+}
+
+struct NoComponents;
+
+impl northstar_federation_application::outbox::ComponentWake for NoComponents {
+    fn wake_route(
+        &self,
+        _: &std::collections::HashSet<String>,
+        _: &str,
+    ) -> northstar_federation_application::outbox::ComponentRoute {
+        northstar_federation_application::outbox::ComponentRoute::NotConfigured
     }
 }
 
@@ -288,6 +316,7 @@ pub struct TestHost {
     registry: S2sConnectionRegistry,
     resumption: resume::Registry,
     dispatch: S2sOutboxDispatchService<TestOutbox>,
+    federation: FederationOutboxService<TestOutbox>,
     sm_outbox: SmOutboxService<TestOutbox>,
     attempts: Arc<Semaphore>,
     write_gate: RwLock<()>,
@@ -306,6 +335,13 @@ impl TestHost {
         };
         Arc::new(Self {
             dispatch: S2sOutboxDispatchService::new(outbox.clone(), policy),
+            federation: FederationOutboxService::channel(
+                outbox.clone(),
+                S2sOutboxPolicy::new(3_600, 100, 1 << 20, 100),
+                Arc::new(NoComponents),
+                std::collections::HashSet::new(),
+            )
+            .0,
             sm_outbox: SmOutboxService::new(outbox.clone()),
             outbox,
             bounces: Mutex::default(),
@@ -422,7 +458,7 @@ impl S2sHost for TestHost {
         &self.resumption
     }
     fn federation_outbox(&self) -> &FederationOutboxService<TestOutbox> {
-        unreachable!("these tests admit no stanza")
+        &self.federation
     }
     fn s2s_outbox_dispatch_service(&self) -> &S2sOutboxDispatchService<TestOutbox> {
         &self.dispatch

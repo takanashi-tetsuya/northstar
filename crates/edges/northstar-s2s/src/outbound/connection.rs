@@ -329,6 +329,16 @@ pub async fn connect_and_multiplex_inner<H: S2sHost>(
                 .await?
                 {
                     InboundFederationRoute::Reply(Some(reply)) => {
+                        let Some(reply) = crate::inbound::reply_unless_queued(
+                            state.as_ref(),
+                            target_domain,
+                            &response,
+                            reply,
+                        )
+                        .await
+                        else {
+                            continue;
+                        };
                         if let Some(reply) = crate::inbound::reply_within_peer_limit(
                             &reply,
                             &response,
@@ -453,6 +463,16 @@ pub async fn connect_and_multiplex_inner<H: S2sHost>(
                 sm.handled(&frame);
                 match routed {
                     InboundFederationRoute::Reply(Some(reply)) => {
+                        let Some(reply) = crate::inbound::reply_unless_queued(
+                            state.as_ref(),
+                            target_domain,
+                            &frame,
+                            reply,
+                        )
+                        .await
+                        else {
+                            continue;
+                        };
                         if let Some(reply) = crate::inbound::reply_within_peer_limit(
                             &reply,
                             &frame,

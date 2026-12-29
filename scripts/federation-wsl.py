@@ -700,6 +700,66 @@ def verify_s2s_outbox_acknowledgement(alice, bob) -> None:
     print("S2S outbox waits for ACK, resumes with exact bytes, consumes resume h and preserves IDs on retry")
 
 
+def verify_room_resend_is_admitted_once(alice, bob, room: str) -> None:
+    """A server sends a stanza again when it did not learn that it arrived. The
+    room must neither show nor archive the message of a client without origin-id twice."""
+    schema_a, schema_b = (os.environ[f"FEDERATION_TEST_SCHEMA_{side}"] for side in "AB")
+    database_a, database_b = (required_test_database(f"FEDERATION_TEST_DATABASE_{side}") for side in "AB")
+    marker, later = "fed-muc-resend-probe", "fed-muc-resend-later"
+
+    def message(identity: str) -> str:
+        return (
+            f"<message xmlns='jabber:client' to='{room}' type='groupchat' id='{identity}'>"
+            + fixture.omemo2_envelope(
+                777, [("alice_fed@localhost", [111]), ("bob_fed@remote.localhost", [777])], identity)
+            + "</message>"
+        )
+
+    # Keep the exact outbox row of the sending server, with its identity.
+    psql_schema(schema_b, database_b, f"""
+        CREATE TABLE fixture_sent_stanza (LIKE s2s_outbox);
+        CREATE FUNCTION fixture_keep_sent_stanza() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF position('{marker}' in NEW.stanza) > 0 THEN
+                INSERT INTO fixture_sent_stanza SELECT NEW.*;
+            END IF;
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER fixture_keep_sent_stanza BEFORE INSERT ON s2s_outbox
+        FOR EACH ROW EXECUTE FUNCTION fixture_keep_sent_stanza();
+    """)
+    try:
+        bob.send(message(marker))
+        alice.receive_until(marker, timeout=20)
+        bob.receive_until(marker, timeout=20)
+        psql_schema(schema_b, database_b, "DROP TRIGGER fixture_keep_sent_stanza ON s2s_outbox")
+        kept = psql_schema(schema_b, database_b, "SELECT count(*) FROM fixture_sent_stanza WHERE stanza LIKE '%<stanza-id%'")
+        fixture.check(int(kept) == 1, f"the sending server did not queue one identified stanza: {kept}")
+        deadline = time.monotonic() + 30
+        waiting = f"SELECT count(*) FROM s2s_outbox WHERE stanza LIKE '%{marker}%'"
+        while int(psql_schema(schema_b, database_b, waiting)):
+            fixture.check(time.monotonic() < deadline, "the first copy was never acknowledged")
+            time.sleep(0.1)
+        psql_schema(schema_b, database_b, """
+            UPDATE fixture_sent_stanza SET next_attempt_at = NOW();
+            INSERT INTO s2s_outbox SELECT * FROM fixture_sent_stanza""")
+        # One connection carries the queue in order, so this one arrives after the copy.
+        bob.send(message(later))
+        for client, name in ((alice, "local"), (bob, "remote")):
+            _, frames = client.receive_until(later, timeout=60)
+            fixture.check(not any(marker in frame for frame in frames), f"the {name} occupant got a resent message twice")
+        fixture.check(int(psql_schema(schema_b, database_b, waiting)) == 0, "the second copy was not sent")
+        archived = int(psql_schema(schema_a, database_a, f"SELECT count(*) FROM muc_messages WHERE stanza LIKE '%{marker}%'"))
+        fixture.check(archived == 1, f"the room archived a resent message {archived} times")
+    finally:
+        psql_schema(schema_b, database_b, """
+            DROP TRIGGER IF EXISTS fixture_keep_sent_stanza ON s2s_outbox;
+            DROP FUNCTION fixture_keep_sent_stanza();
+            DROP TABLE fixture_sent_stanza""")
+    print("Room admits a message that another server sends again only once")
+
+
 def verify_room_occupancy_outlives_streams(alice, bob) -> None:
     """Servers open and close S2S streams as they need them. A member from
     another server stays in a room until it leaves or its server says that it
@@ -1385,6 +1445,7 @@ def run(server_pids: tuple[int, ...] = ()) -> None:
         "remote occupant groupchat was not reflected across S2S",
     )
     bob.receive_until("fed-muc-remote-message", timeout=20)
+    verify_room_resend_is_admitted_once(alice, bob, federated_room)
 
     alice.send(
         f"<message xmlns='jabber:client' to='{federated_room}' type='normal' id='fed-muc-invite'>"

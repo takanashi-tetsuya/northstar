@@ -200,7 +200,8 @@ fn only_an_error_about_the_recipient_ends_an_occupancy() {
             "<message xmlns='jabber:client' type='{kind}' from='ann@remote.test/phone' to='tea@conference.example.test/bob'><error type='cancel'><{condition} xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></message>"
         );
         let document = roxmltree::Document::parse(&raw).unwrap();
-        FederatedMessageRequest::from_node(document.root_element(), &raw, Ok(())).recipient_is_gone
+        FederatedMessageRequest::from_node(document.root_element(), &raw, "remote.test", Ok(()))
+            .recipient_is_gone
     };
     assert!(gone("error", "service-unavailable"));
     assert!(gone("error", "item-not-found"));
@@ -219,6 +220,7 @@ fn federated_mediated_invites_preserve_original_carbon_eligibility() {
         FederatedMessageRequest::from_node(
             document.root_element(),
             invite,
+            "remote.test",
             validate_routed_message(document.root_element(), &extensions),
         )
         .carbon_eligible
@@ -230,6 +232,7 @@ fn federated_mediated_invites_preserve_original_carbon_eligibility() {
         !FederatedMessageRequest::from_node(
             document.root_element(),
             private,
+            "remote.test",
             validate_routed_message(document.root_element(), &extensions),
         )
         .carbon_eligible
@@ -244,6 +247,7 @@ fn federated_mediated_invites_preserve_original_carbon_eligibility() {
         FederatedMessageRequest::from_node(
             document.root_element(),
             bare_no_copy,
+            "remote.test",
             validate_routed_message(document.root_element(), &extensions),
         )
         .carbon_eligible

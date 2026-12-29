@@ -127,3 +127,31 @@ pub fn parse_message<'a, 'input>(root: Node<'a, 'input>) -> Result<MessageIds<'a
     }
     Ok(result)
 }
+
+/// Select the single stanza-id assigned by the domain authenticated on the
+/// stream that carried `root`: the assigning address as written, its
+/// canonical form and the id. Ids of other domains are ordinary forwarded payload and
+/// can never suppress delivery. Several ids of the authenticated domain are
+/// ambiguous and simply disable deduplication.
+pub fn stanza_id_of_authenticated_domain(
+    root: Node<'_, '_>,
+    authenticated_domain: &str,
+) -> Option<(String, String, String)> {
+    let authenticated_domain =
+        northstar_xmpp_types::jid::prepare_domainpart(authenticated_domain).ok()?;
+    let mut candidates = root.children().filter_map(|node| {
+        if !node.is_element()
+            || node.tag_name().name() != "stanza-id"
+            || node.tag_name().namespace() != Some(NAMESPACE)
+        {
+            return None;
+        }
+        let raw_by = node.attribute("by")?;
+        let by = parse_issuer(raw_by).ok()?;
+        let id = validate_id(node.attribute("id")?).ok()?;
+        (by.domainpart() == authenticated_domain)
+            .then(|| (raw_by.to_owned(), by.to_string(), id.as_str().to_owned()))
+    });
+    let candidate = candidates.next()?;
+    candidates.next().is_none().then_some(candidate)
+}

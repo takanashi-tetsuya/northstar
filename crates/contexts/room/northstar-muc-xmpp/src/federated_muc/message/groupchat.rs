@@ -499,7 +499,9 @@ pub(super) async fn admit_groupchat<S: MucHost>(
                 id: stable_id,
                 room_id: room.id,
                 actor_scope: actor_scope.clone(),
-                origin_id: origin_id.map(str::to_owned),
+                origin_id: origin_id
+                    .or(request.resend_id.as_deref())
+                    .map(str::to_owned),
                 sender_jid: actor_full_jid.clone(),
                 nick: own.nick.clone(),
                 stanza: archive,

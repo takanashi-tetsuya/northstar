@@ -75,7 +75,7 @@ mod tests {
             let document = Document::parse(&xml).unwrap();
             let root = document.root_element();
             let to = CanonicalJid::parse(to).unwrap();
-            let request = FederatedMessageRequest::from_node(root, &xml, Ok(()));
+            let request = FederatedMessageRequest::from_node(root, &xml, "remote.test", Ok(()));
             assert_eq!(
                 archive_eligible(&to, !has_no_store_hint(root), is_encrypted(root), requires_encryption),
                 expected,

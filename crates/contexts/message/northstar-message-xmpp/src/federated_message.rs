@@ -548,35 +548,6 @@ async fn approved_targets<H: FederatedMessageHost>(
     })
 }
 
-/// Select a single XEP-0359 identity asserted by the exact domain
-/// authenticated on this S2S stream. IDs by an unrelated domain are ordinary
-/// forwarded payload and can never suppress delivery. Multiple assertions by
-/// the same authority are treated as ambiguous and simply disable dedupe.
-fn authoritative_remote_stanza_identity(
-    root: roxmltree::Node<'_, '_>,
-    authenticated_domain: &str,
-) -> Option<(String, String, String)> {
-    let authenticated_domain = prepare_domainpart(authenticated_domain).ok()?;
-    let mut candidates = root.children().filter_map(|node| {
-        if !node.is_element()
-            || node.tag_name().name() != "stanza-id"
-            || node.tag_name().namespace() != Some("urn:xmpp:sid:0")
-        {
-            return None;
-        }
-        let raw_by = node.attribute("by")?;
-        let by = CanonicalJid::parse(raw_by).ok()?;
-        let identity = node.attribute("id")?;
-        if identity.is_empty() || identity.len() > 1_024 || identity.chars().any(char::is_control) {
-            return None;
-        }
-        (by.domainpart() == authenticated_domain)
-            .then(|| (raw_by.to_owned(), by.to_string(), identity.to_owned()))
-    });
-    let candidate = candidates.next()?;
-    candidates.next().is_none().then_some(candidate)
-}
-
 /// RFC 6120 §8.3.1 forbids replying to an error stanza with another stanza
 /// error.  Keep the guard next to the S2S message pipeline so every early
 /// validation, privacy and routing rejection shares the same behavior.

@@ -25,5 +25,6 @@ pub use policy::{
     stanza_id_trust, AuthorityUpdate, ReferenceTrust,
 };
 pub use wire::{
-    parse_message, parse_origin_id, parse_referenced_stanza, parse_stanza_id, validate_id,
+    parse_message, parse_origin_id, parse_referenced_stanza, parse_stanza_id,
+    stanza_id_of_authenticated_domain, validate_id,
 };

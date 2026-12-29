@@ -45,8 +45,12 @@ pub fn federated_muc_message<'a>(
 ) -> impl std::future::Future<Output = Result<Option<String>>> + Send + 'a {
     let authenticated_domain = authenticated_domain.to_owned();
     let facts = state.muc_time_sources().prepare_request();
-    let request =
-        FederatedMessageRequest::from_node(root, raw, state.validate_routed_message(root));
+    let request = FederatedMessageRequest::from_node(
+        root,
+        raw,
+        &authenticated_domain,
+        state.validate_routed_message(root),
+    );
     async move {
         federated_muc_message_owned(state, &authenticated_domain, connection_id, request, facts)
             .await

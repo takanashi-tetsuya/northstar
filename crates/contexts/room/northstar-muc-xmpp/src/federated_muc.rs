@@ -320,6 +320,9 @@ pub struct FederatedMessageRequest {
     pub decline: std::result::Result<Option<(String, Option<String>)>, MalformedMucStanza>,
     pub subject: std::result::Result<Option<String>, MalformedMucStanza>,
     pub origin_id: std::result::Result<Option<String>, MalformedMucStanza>,
+    /// Names this message when its server sends it again and its client gave
+    /// it no origin-id.
+    pub resend_id: Option<String>,
     pub author_retraction: std::result::Result<Option<uuid::Uuid>, MalformedMucStanza>,
     pub encrypted: bool,
     pub temporary_storage: bool,
@@ -335,6 +338,7 @@ impl FederatedMessageRequest {
     pub fn from_node(
         root: Node<'_, '_>,
         raw: &str,
+        authenticated_domain: &str,
         validation: std::result::Result<(), &'static str>,
     ) -> Self {
         let validation_error = validation
@@ -362,6 +366,7 @@ impl FederatedMessageRequest {
             decline,
             subject,
             origin_id,
+            resend_id: peer_resend_id(root, authenticated_domain),
             author_retraction,
             encrypted: is_encrypted(root),
             temporary_storage: storage.temporary,
@@ -372,6 +377,19 @@ impl FederatedMessageRequest {
             recipient_is_gone: reports_missing_recipient(root),
         }
     }
+}
+
+/// A server keeps the stanza-id of a message when it sends it again because an
+/// acknowledgement was lost. The room admits this name like an origin-id, in
+/// the scope of the same sender. The digest keeps it within the size of one.
+fn peer_resend_id(root: Node<'_, '_>, authenticated_domain: &str) -> Option<String> {
+    let (_, by, id) =
+        northstar_xep_0359::stanza_id_of_authenticated_domain(root, authenticated_domain)?;
+    northstar_room_application::muc_service::operation_id(
+        &serde_json::json!({"kind":"peer-stanza-id","by":by,"id":id}),
+    )
+    .ok()
+    .map(|digest| format!("peer-stanza-id:{digest}"))
 }
 
 /// Whether `root` is an error with a condition that other room services, too,

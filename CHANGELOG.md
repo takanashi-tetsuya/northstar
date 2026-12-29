@@ -153,6 +153,10 @@ operators. This list contains all of them.
   connection. A message or a presence that was on its way at that moment was
   lost without a trace, and room messages from other servers were refused, so
   that a room could remove the person (migration 0268).
+- Show and archive a room message from another server only once. After an
+  interrupted connection the other server sends a message again if it did not
+  learn that it arrived, and the room took it for a new one unless the client
+  of the sender had given it an `origin-id`.
 - Keep the messages of a room for a client that is away while the server
   restarts. When the client resumed its session, it was in the room again but
   never got what had been said in between. The messages were only in the

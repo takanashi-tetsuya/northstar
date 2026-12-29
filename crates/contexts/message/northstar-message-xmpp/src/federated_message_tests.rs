@@ -129,33 +129,6 @@ fn degraded_inbound_privacy_uses_account_default_and_fences_live_only_admission(
 }
 
 #[test]
-fn remote_history_identity_is_bound_to_the_authenticated_domain() {
-    let document = Document::parse(
-        "<message><stanza-id xmlns='urn:xmpp:sid:0' by='Alice@REMOTE.test' id='trusted'/><stanza-id xmlns='urn:xmpp:sid:0' by='mallory.test' id='ignored'/></message>",
-    )
-    .unwrap();
-    assert_eq!(
-        authoritative_remote_stanza_identity(document.root_element(), "remote.TEST"),
-        Some((
-            "Alice@REMOTE.test".to_owned(),
-            "alice@remote.test".to_owned(),
-            "trusted".to_owned()
-        ))
-    );
-    assert!(
-        authoritative_remote_stanza_identity(document.root_element(), "unrelated.test").is_none()
-    );
-
-    let ambiguous = Document::parse(
-        "<message><stanza-id xmlns='urn:xmpp:sid:0' by='alice@remote.test' id='a'/><stanza-id xmlns='urn:xmpp:sid:0' by='remote.test' id='b'/></message>",
-    )
-    .unwrap();
-    assert!(
-        authoritative_remote_stanza_identity(ambiguous.root_element(), "remote.test").is_none()
-    );
-}
-
-#[test]
 fn message_delivery_errors_use_rfc6120_type_condition_pairs() {
     let request = Document::parse(
         "<message xmlns='jabber:server' from='alice@remote.test/a' to='bob@local.test'><body>hello</body></message>",

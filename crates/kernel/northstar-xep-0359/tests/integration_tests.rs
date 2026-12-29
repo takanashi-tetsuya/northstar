@@ -3,8 +3,8 @@
 use northstar_xep_0359::{
     authoritative_deduplication_key, build_origin_id, build_referenced_stanza, build_stanza_id,
     origin_deduplication_key, parse_message, plan_authority_update, retain_authority_stanza_id,
-    stanza_id_trust, validate_id, DeduplicationKey, ReferenceTrust, SidError, DESCRIPTOR,
-    MAX_ID_BYTES, MAX_ID_ELEMENTS, NAMESPACE, XEP_ID,
+    stanza_id_of_authenticated_domain, stanza_id_trust, validate_id, DeduplicationKey,
+    ReferenceTrust, SidError, DESCRIPTOR, MAX_ID_BYTES, MAX_ID_ELEMENTS, NAMESPACE, XEP_ID,
 };
 use northstar_xep_core::{StanzaKind, XepId};
 use northstar_xmpp_types::jid::CanonicalJid;
@@ -266,4 +266,27 @@ fn a_room_keeps_its_own_archive_id_and_loses_same_domain_forgeries() {
         retain_authority_stanza_id("<message from='room@muc.local.test'/>", &room);
     assert!(!kept);
     assert_eq!(unchanged, "<message from='room@muc.local.test'/>");
+}
+
+#[test]
+fn deduplication_identity_is_bound_to_the_authenticated_domain() {
+    let document = Document::parse(
+        "<message><stanza-id xmlns='urn:xmpp:sid:0' by='Alice@REMOTE.test' id='trusted'/><stanza-id xmlns='urn:xmpp:sid:0' by='mallory.test' id='ignored'/></message>",
+    )
+    .unwrap();
+    assert_eq!(
+        stanza_id_of_authenticated_domain(document.root_element(), "remote.TEST"),
+        Some((
+            "Alice@REMOTE.test".to_owned(),
+            "alice@remote.test".to_owned(),
+            "trusted".to_owned()
+        ))
+    );
+    assert!(stanza_id_of_authenticated_domain(document.root_element(), "unrelated.test").is_none());
+
+    let ambiguous = Document::parse(
+        "<message><stanza-id xmlns='urn:xmpp:sid:0' by='alice@remote.test' id='a'/><stanza-id xmlns='urn:xmpp:sid:0' by='remote.test' id='b'/></message>",
+    )
+    .unwrap();
+    assert!(stanza_id_of_authenticated_domain(ambiguous.root_element(), "remote.test").is_none());
 }

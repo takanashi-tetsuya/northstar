@@ -668,6 +668,66 @@ fn federated_discussion_reflection_uses_committed_archive_outcome() {
 }
 
 #[test]
+fn a_message_that_another_server_sends_again_has_the_same_identity() {
+    let identity = |ids: &str| {
+        let raw = format!(
+            "<message xmlns='jabber:server' from='{REMOTE_SENDER}' to='{ROOM_JID}' type='groupchat'><body>hello</body>{ids}</message>"
+        );
+        let document = roxmltree::Document::parse(&raw).unwrap();
+        let mut session = Session::new(Admission::Stored, false);
+        session.host.federated = true;
+        session
+            .host
+            .state
+            .remote_actor
+            .store(true, Ordering::Relaxed);
+        let reply = ready(crate::federated_muc::federated_muc_message(
+            &session.host,
+            "remote.test",
+            CONNECTION_ID,
+            document.root_element(),
+            &raw,
+        ))
+        .unwrap();
+        assert!(reply.is_none(), "{reply:?}");
+        session
+            .host
+            .state
+            .events()
+            .into_iter()
+            .find_map(|event| match event {
+                Event::Legacy(command) => Some(command.origin_id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let stamp =
+        |by: &str, id: &str| format!("<stanza-id xmlns='urn:xmpp:sid:0' by='{by}' id='{id}'/>");
+    let long = "x".repeat(1_024);
+    let first = identity(&stamp("alice@remote.test", &long)).unwrap();
+    assert!(first.len() <= 128, "the size of an origin-id");
+    assert_eq!(
+        identity(&stamp("alice@remote.test", &long)).as_ref(),
+        Some(&first)
+    );
+    assert_ne!(
+        identity(&stamp("alice@remote.test", "other")).as_ref(),
+        Some(&first)
+    );
+    // An id of a third server proves nothing, and the client's own id wins.
+    assert_eq!(identity(&stamp("alice@elsewhere.test", "id")), None);
+    assert_eq!(identity(""), None);
+    assert_eq!(
+        identity(&format!(
+            "{}<origin-id xmlns='urn:xmpp:sid:0' id='mine'/>",
+            stamp("alice@remote.test", "id")
+        ))
+        .as_deref(),
+        Some("mine")
+    );
+}
+
+#[test]
 fn an_occupant_cannot_claim_another_author_in_a_room_message() {
     let claims = "<x xmlns='urn:northstar:muc:sender:0' jid='victim@example.test'/>\
         <m:x xmlns:m='http://jabber.org/protocol/muc#user'><m:item affiliation='owner' jid='victim@example.test'/></m:x>\

@@ -1,7 +1,4 @@
-use super::{
-    authoritative_remote_stanza_identity, degraded::inbound_direct_spool_eligibility,
-    inbound_message_error,
-};
+use super::{degraded::inbound_direct_spool_eligibility, inbound_message_error};
 use crate::ports::FederatedMessageHost;
 use anyhow::Result;
 use northstar_message_application::messaging::{
@@ -54,7 +51,8 @@ pub(super) async fn commit<H: FederatedMessageHost>(
             // changes cannot accidentally create a non-recoverable write.
             anyhow::bail!("durable inbound message lost its persistence projection");
         }
-        let identity_parts = authoritative_remote_stanza_identity(root, authenticated_domain);
+        let identity_parts =
+            northstar_xep_0359::stanza_id_of_authenticated_domain(root, authenticated_domain);
         let identity =
             identity_parts
                 .as_ref()
